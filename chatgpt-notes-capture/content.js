@@ -17,20 +17,31 @@
       .filter(el => el.getBoundingClientRect().width > 0 && el.querySelector('.markdown, [class*="prose"]'));
   }
   function relevantContent(el) { return el.querySelector('.markdown, [class*="prose"]') || el; }
-  function boundaries(content) {
+  function layoutBoundaries(content) {
     const root = content.getBoundingClientRect();
-    const result = [Math.ceil(root.height)];
-    const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,figure,hr,.katex-display,ul,ol';
+    const boundaries = [Math.ceil(root.height)];
+    const protectedRanges = [];
+    const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,figure,hr,.katex-display,ul,ol,img,svg,canvas';
+    const protectedSelector = 'p,li,pre,table,blockquote,figure,.katex-display,img,svg,canvas';
     for (const el of content.querySelectorAll(selector)) {
       const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const top = Math.floor(rect.top - root.top);
       const bottom = Math.ceil(rect.bottom - root.top);
-      if (bottom > 0 && bottom <= Math.ceil(root.height)) result.push(bottom);
+      if (bottom > 0 && bottom <= Math.ceil(root.height)) boundaries.push(bottom);
+      if (el.matches(protectedSelector)) protectedRanges.push({start:top,end:bottom});
+      if (el.matches('h1,h2,h3,h4,h5,h6') && el.nextElementSibling) {
+        const next = el.nextElementSibling;
+        const first = next.matches('ul,ol') ? next.querySelector('li') || next : next;
+        const end = Math.ceil(first.getBoundingClientRect().bottom-root.top);
+        if (end > bottom) protectedRanges.push({start:top,end});
+      }
     }
     for (const el of content.children) {
       const rect = el.getBoundingClientRect();
-      result.push(Math.ceil(rect.bottom - root.top));
+      boundaries.push(Math.ceil(rect.bottom - root.top));
     }
-    return result;
+    return {boundaries,protectedRanges};
   }
   async function waitForAssets(root) {
     await Promise.all([...root.querySelectorAll('img')].map(img => {
@@ -75,13 +86,15 @@
     try {
       await waitForAssets(content);
       const height = Math.ceil(content.getBoundingClientRect().height);
-      // Avoid retaining hundreds of full-viewport screenshots in memory.
-      if (height <= 0 || height > 25000) throw new Error('Reply height is invalid or exceeds the current 25,000 CSS-pixel safety limit');
-      const plans = planSegments(height, boundaries(content), settings.maxHeight);
-      const tiles = [];
-      // Only a viewport-sized frame is captured each time; never allocate a full-reply canvas.
+      if (height <= 0 || height > 250000) throw new Error('Reply height is invalid or exceeds the 250,000 CSS-pixel safety limit');
+      const layout = layoutBoundaries(content);
+      const plans = planSegments(height, layout.boundaries, settings.maxHeight, 0.35, layout.protectedRanges);
+      // Retain one viewport tile and one output canvas at a time.
       let scale = null;
-      for (let y = 0; y < height; y += viewportH) {
+      let tile = null;
+      async function getTile(y) {
+        if (tile?.y === y) return tile;
+        tile = null;
         assertViewport();
         content.style.transform = `translateY(-${y}px)`;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
@@ -94,7 +107,8 @@
         if (Math.abs(image.height - viewportH * thisScale) > 2) throw new Error('Screenshot dimensions do not match viewport');
         if (scale === null) scale = thisScale;
         if (Math.abs(thisScale - scale) > 0.01) throw new Error('Screenshot scale changed mid-capture');
-        tiles.push({y, image});
+        tile = {y,image};
+        return tile;
       }
       const results = [];
       for (const plan of plans) {
@@ -106,16 +120,20 @@
         if (!ctx) throw new Error('Cannot create canvas context');
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        for (const tile of tiles) {
-          const begin = Math.max(plan.start, tile.y);
-          const end = Math.min(plan.end, tile.y + viewportH);
-          if (end <= begin) continue;
-          const delta = begin - tile.y;
-          ctx.drawImage(tile.image, 0, Math.round(delta * scale), Math.round(settings.width * scale), Math.round((end - begin) * scale), 0, begin - plan.start, settings.width, end - begin);
+        await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Capturing image ${sequence}`}});
+        for (let y = Math.floor(plan.start / viewportH) * viewportH; y < plan.end; y += viewportH) {
+          const current = await getTile(y);
+          const part = tileIntersection(plan,y,viewportH);
+          if (!part) continue;
+          const sy = Math.round(part.sourceY * scale);
+          const sh = Math.round((part.sourceY + part.height) * scale) - sy;
+          ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY,settings.width,part.height);
         }
         const png = canvas.toDataURL('image/png');
+        const pageHeight = canvas.height;
+        canvas.width = canvas.height = 0;
         await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`});
-        results.push({number: sequence, height: canvas.height, forcedSplit: plan.forced});
+        results.push({number: sequence, height: pageHeight, forcedSplit: plan.forced});
         sequence += 1;
         await setProgress(sequence - settings.startNumber, plan.forced);
       }

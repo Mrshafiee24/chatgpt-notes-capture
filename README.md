@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Development status:** experimental build (1.2.0). Static checks, segmentation tests and mocked Chrome job lifecycle tests pass; live-browser acceptance testing is pending. Do not treat the current build as a stable release.
+**Development status:** experimental build (1.3.0). Static checks, protected-boundary and tile-coverage tests, and mocked Chrome job lifecycle tests pass; live-browser acceptance testing is pending. Do not treat the current build as a stable release.
 
 ## Install for development
 
@@ -43,7 +43,7 @@ GitHub Actions runs syntax, manifest asset and unit-test checks on pushes and pu
 - All mode captures only assistant replies present in the DOM. Full conversation coverage is unverified.
 - The capture overlay uses a cloned DOM; RTL, KaTeX, complex images, theme fidelity and overflow require real-browser testing.
 - Chrome's visible-tab capture requires the target tab to remain active. The requested width cannot exceed the viewport width.
-- Oversized content may require a forced split. Replies above 25,000 CSS pixels currently fail explicitly.
+- The planner protects paragraph, equation, table, code, figure and list-item boundaries, and tries to keep headings with following content. Oversized protected groups may still require an explicit forced split. Replies above 250,000 CSS pixels fail explicitly. Screenshots are assembled incrementally using one cached viewport tile and one output canvas rather than retaining all viewport images.
 - Downloads are counted only after Chrome reports completion. PNG content and real-browser behavior still require integration validation.
 
 ## Privacy

@@ -4,6 +4,14 @@
 
 - Establish repository boundaries, development documentation and continuous integration.
 
+## 1.3.0 — Intelligent segmentation (experimental)
+
+- Protect structural content intervals and heading groups from avoidable cuts.
+- Report forced cuts when a protected interval exceeds the image height budget.
+- Assemble output incrementally with one cached viewport tile and one output canvas.
+- Raise the per-reply height guard to 250,000 CSS pixels; add gap-free tile intersection tests and protected-boundary regression checks.
+- Real Chrome rendering and memory profiling remain pending.
+
 ## 1.2.0 — Capture lifecycle (experimental)
 
 - Persist job ownership and progress across service-worker restarts; allow one active capture globally.

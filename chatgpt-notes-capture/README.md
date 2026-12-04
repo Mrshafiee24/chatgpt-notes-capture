@@ -1,4 +1,4 @@
-# ChatGPT Notes Capture v1.2.0
+# ChatGPT Notes Capture v1.3.0
 
 Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots of rendered assistant replies on the **currently open** `chatgpt.com` tab. Does not launch another browser, request credentials, or upload content to a third party.
 
@@ -21,8 +21,8 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 
 - Capture uses the DOM **currently loaded** in ChatGPT. Virtualized or unloaded older messages are **not guaranteed**. In All mode the status shows the loaded reply count, not the conversation's server-side total.
 - Only currently rendered messages are supported. Images and custom canvases, cross-origin embedded objects, CSS-dependent elements, and collapsed content may not reproduce perfectly in the clone. The browser's fonts and styles still apply. Some interactive controls are removed from the clone.
-- Content taller than `maxHeight` with no suitable block boundary is cut as a last resort; status reports the number of forced splits. Math/large tables may consequently be cut.
-- Individual replies exceeding 25,000 CSS pixels are rejected to limit screenshot memory usage. If a conversation contains such replies, capture ends with **Failed** and already initiated downloads remain on disk.
+- Protected intervals keep paragraphs, equations, tables, code, figures and list items intact when a suitable boundary exists. Headings are grouped with following content. Oversized groups may require forced cuts; status reports the forced split count.
+- Incremental assembly retains one cached screenshot tile and one output canvas rather than all tiles. Individual replies exceeding 250,000 CSS pixels are rejected. This is a safety guard, not a measured browser capacity. If capture fails, previously completed downloads remain on disk.
 - Image output resolution is the user-requested **CSS pixel** width; source screenshot pixels are resampled. Keep normal Chrome zoom for reproducibility. Width above the current CSS viewport is rejected.
 - Downloads are counted only after Chrome reports completion; interruption or a 120-second timeout causes failure. Actual PNG content and live-browser behavior still need verification.
 - Chrome requires its tab to be foregrounded for `captureVisibleTab`. Avoid changing windows/tabs, resizing, zooming, or scrolling while capturing.

@@ -2,8 +2,17 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"><title>ChatGPT Notes Capture</title></head>
 <body><main><h1>Notes Capture</h1><p class="subtitle">Local screenshots from the current ChatGPT tab</p>
 <form id="settings"><label>Capture scope<select id="scope"><option value="last">Last assistant response</option><option value="all">All loaded assistant responses</option></select></label>
-<div class="row"><label>Width (px)<input id="width" type="number" min="500" max="2200" value="1100" required></label><label>Max height (px)<input id="height" type="number" min="300" max="5000" value="1400" required></label></div>
-<div class="row"><label>Start number<input id="start" type="number" min="1" max="999999" value="1" required></label><label>Folder label<input id="folder" type="text" maxlength="36" value="ML_Notes" pattern="[A-Za-z0-9_-]+" required></label></div>
+<button type="button" class="secondary" id="presetBtn">Academic Notes · 1100 × 1350</button>
+<label>Segmentation<select id="segmentation"><option value="sections">Academic sections (H2)</option><option value="height">Automatic height only</option></select></label>
+<label>Capture review<select id="review"><option value="off">Capture immediately</option><option value="on">Review measured pages first</option></select></label>
+<div class="row"><label>Width (px)<input id="width" type="number" min="500" max="2200" value="1100" required></label><label>Max height (px)<input id="height" type="number" min="300" max="5000" value="1350" required></label></div>
+<label>Session name<input id="folder" type="text" maxlength="36" value="ML_Notes" pattern="[A-Za-z0-9_-]+" required></label>
+<section class="output-settings"><h2>Output</h2><p id="destinationLabel">Chrome downloads</p><button type="button" class="secondary" id="chooseFolderBtn">Choose save folder</button><small>Automatic names: 1.png, 2.png, 3.png, ...</small><label>Image padding<select id="padding"><option value="0">None</option><option value="16">16 px</option><option value="24" selected>24 px (recommended)</option><option value="32">32 px</option></select></label></section>
 <button id="startBtn" type="submit">Capture notes</button><button type="button" class="secondary" id="cancelBtn">Cancel capture</button></form>
-<div class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><small id="saved"></small></div>
-<p class="help">Keep this tab visible during capture. PNG files are saved in Downloads/ChatGPT_Notes/&lt;folder&gt;_&lt;timestamp&gt;/.</p></main><script src="popup.js"></script></body></html>
+<div class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><progress id="progress" max="1" value="0" aria-label="Completed replies"></progress><small id="replies"></small><small id="saved"></small></div>
+<button type="button" class="secondary" id="exportBtn" disabled>Export capture manifest</button><button type="button" class="secondary" id="downloadsBtn">Open downloads</button>
+<button type="button" class="secondary" id="showOutputBtn" disabled>Show saved files</button><small id="outputSession"></small>
+<button type="button" class="secondary" id="diagnosticsBtn">Inspect page structure</button>
+<div id="diagnosticsPanel" hidden><label>DOM diagnostics (no message text)<textarea id="diagnosticsOutput" rows="8" readonly></textarea></label><button type="button" class="secondary" id="copyDiagnosticsBtn">Copy diagnostics</button></div>
+<details><summary>Academic section guide</summary><p>Use a level-2 Markdown heading for each independent section. Aim for 1150 px rendered height and a maximum of 1350 px at 1100 px width. The actual layout is measured during capture; text generation cannot guarantee pixel dimensions.</p><button type="button" class="secondary" id="promptBtn">Copy section prompt</button></details>
+<p class="help">Keep this tab visible during capture. Every run creates a new session subfolder in the chosen destination.</p></main><script src="popup.js"></script></body></html>

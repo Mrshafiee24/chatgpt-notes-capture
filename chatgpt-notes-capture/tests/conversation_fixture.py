@@ -52,5 +52,26 @@ with sync_playwright() as pw:
         expected = {'ids':['a','b'],'last':'b','outer':'markdown','all':2,'missingLast':True,'missingAll':True,'multipleBlocks':True,'streaming':True,'streamingTimeout':True,'stable':True,'loaded':2,'mutation':True,'scopeChange':True,'detached':True,'cancelled':True}
         assert result == expected, result
         print('Chrome conversation fixture passed:', result)
+        # Regression: the first main landmark need not contain the conversation.
+        # Explicit assistant turn wrappers and display:contents role nodes must
+        # still work, without treating user text or nested duplicate roles as replies.
+        page.set_content('''<main><p>Project navigation</p></main>
+        <main><article data-turn="assistant"><div class="markdown">Turn fallback</div></article>
+        <article data-turn="assistant"><div data-message-author-role="assistant" data-message-id="nested" style="display:contents"><div class="markdown">Nested primary role</div></div></article>
+        <article data-turn="user"><div class="markdown">User message</div></article>
+        </main><section><div data-message-role="assistant"><div data-message-content>Outside main</div></div></section>''')
+        page.add_script_tag(path=str(ROOT / 'conversation.js'))
+        fallback = page.evaluate('''() => notesConversation.discover().map(x=>({text:x.content?.textContent,id:x.id,ready:x.ready}))''')
+        assert fallback == [{'text':'Turn fallback','id':None,'ready':True},{'text':'Nested primary role','id':'nested','ready':True},{'text':'Outside main','id':None,'ready':True}], fallback
+        page.set_content('<main><div data-message-author-role="assistant" hidden>Hidden</div></main>')
+        page.add_script_tag(path=str(ROOT / 'conversation.js'))
+        error = page.evaluate('''() => {try{notesConversation.select(notesConversation.discover(),'last');return '';}catch(e){return e.message;}}''')
+        assert 'role nodes: 1' in error and 'assistant turn nodes: 0' in error, error
+        print('Chrome discovery fallback and diagnostic regression passed')
+        page.set_content('''<main><div data-chatgpt-assistant-response data-final-response><h4>Assistant</h4><div data-response-body><div data-chatgpt-selection-message-id="modern-1"><div data-markdown-copy><h2>Section 1</h2><p>First</p></div><div data-markdown-copy><h2>Section 2</h2><p>Second</p></div></div></div></div></main>''')
+        page.add_script_tag(path=str(ROOT / 'conversation.js'))
+        modern = page.evaluate('''() => notesConversation.discover().map(x=>({id:x.id,ready:x.ready,sections:x.content?.querySelectorAll('h2').length,body:x.content?.hasAttribute('data-response-body')}))''')
+        assert modern == [{'id':'modern-1','ready':True,'sections':2,'body':True}], modern
+        print('Modern ChatGPT response-body regression passed')
     finally:
         browser.close()

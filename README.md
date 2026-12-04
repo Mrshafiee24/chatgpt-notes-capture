@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Development status:** experimental build (1.5.0). Static checks, segmentation tests, mocked Chrome job lifecycle tests, and synthetic rendering and conversation fixtures in installed Google Chrome pass. Live ChatGPT acceptance testing remains pending.
+**Release status:** 1.6.1. The user reported successful practical acceptance of RC1. Automated Node tests and synthetic Chrome fixtures passed locally. Acceptance is limited to the tested workflow; no exhaustive live-browser compatibility matrix has been established.
 
 ## Install for development
 
@@ -10,9 +10,11 @@ A local-first Chrome extension for capturing rendered ChatGPT academic notes as 
 2. Enable Developer mode and select Load unpacked.
 3. Select the `chatgpt-notes-capture` directory in this repository.
 4. Open an existing ChatGPT conversation, wait for the response to finish, and open the extension popup.
-5. Select capture scope, image dimensions, numbering and output folder label. Keep the ChatGPT tab visible throughout capture.
+5. Select capture scope, segmentation, dimensions, padding and session name. The Academic Notes preset uses 1100 × 1350 px, 24 px padding and H2 section boundaries.
+6. Optionally select Choose save folder, grant write permission in the extension's folder page, and return to the conversation. Otherwise use Chrome downloads.
+7. Optionally enable Review measured pages first. Select pages in the review dialog and confirm. Keep the ChatGPT tab visible throughout capture.
 
-Requires Chrome 106 or newer. Output is stored under Chrome's configured download directory, in `ChatGPT_Notes/<label>_<timestamp>_<random-id>/`.
+Requires Chrome 106 or newer for the core capture API. Folder selection also depends on File System Access API availability and permission. Each run creates a session subfolder in the chosen directory or `ChatGPT_Notes/<label>_<timestamp>_<random-id>/` under Chrome downloads. Selected PNGs are numbered from `1.png` without gaps. Export capture manifest is optional.
 
 ## Architecture
 
@@ -25,6 +27,7 @@ Requires Chrome 106 or newer. Output is stored under Chrome's configured downloa
 | `segment.js` | Pure content segmentation planner |
 | `render.js` | Clone presentation, asset readiness and overflow validation |
 | `conversation.js` | Discover loaded replies, select scope, and check content stability |
+| `output.js`, `folder.html`, `folder.js` | Local directory permission and direct file writing |
 | `tests/*.test.js` | Planner and mocked Chrome lifecycle tests |
 | `tests/render_fixture.py` | Synthetic Chrome rendering regression fixture |
 | `tests/conversation_fixture.py` | Synthetic Chrome conversation regression fixture |
@@ -37,7 +40,7 @@ Requires Node.js 22 or newer. No npm dependencies are needed for the current che
 
 ```powershell
 Get-ChildItem .\chatgpt-notes-capture\*.js | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE -ne 0) { throw $_.Name } }
-node --test .\chatgpt-notes-capture\tests\background.test.js .\chatgpt-notes-capture\tests\segment.test.js
+node --test .\chatgpt-notes-capture\tests\background.test.js .\chatgpt-notes-capture\tests\segment.test.js .\chatgpt-notes-capture\tests\output.test.js
 ```
 
 GitHub Actions runs syntax, manifest asset and unit-test checks on pushes and pull requests.
@@ -49,10 +52,10 @@ Optional local conversation test (same prerequisites): `python chatgpt-notes-cap
 ## Limitations
 
 - All mode captures only discoverable, rendered assistant replies present in the DOM. The extension reports selected and loaded reply counts; full conversation coverage is unknown. Recognized streaming indicators, unstable content, missing or ambiguous selected content, and scope changes can prevent or abort capture. No server-side message inventory is queried.
-- The capture overlay preserves computed text direction, typography and theme colors and copies canvas pixels. Synthetic Chrome checks pass; actual ChatGPT KaTeX, complex widgets and visual screenshot fidelity remain unverified. Wide content or failed images cause an explicit error rather than intentional clipping.
+- The capture overlay preserves computed text direction, typography and theme colors and copies canvas pixels. Sample live Persian academic PNGs and synthetic Chrome checks succeeded; complex widgets and arbitrary ChatGPT layouts are not exhaustively verified. Wide content or failed images cause an explicit error rather than intentional clipping.
 - Chrome's visible-tab capture requires the target tab to remain active. The requested width cannot exceed the viewport width.
 - The planner protects paragraph, equation, table, code, figure and list-item boundaries, and tries to keep headings with following content. Oversized protected groups may still require an explicit forced split. Replies above 250,000 CSS pixels fail explicitly. Screenshots are assembled incrementally using one cached viewport tile and one output canvas rather than retaining all viewport images.
-- Downloads are counted only after Chrome reports completion. PNG content and real-browser behavior still require integration validation.
+- Downloads are counted only after Chrome reports completion; direct writes are counted after close and file-size verification. Folder permissions may need renewal; Chrome downloads remains the fallback. The user reported successful RC1 acceptance, but detailed per-case live logs were not collected.
 
 ## Privacy
 

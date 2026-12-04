@@ -17,6 +17,9 @@
 !/chatgpt-notes-capture/segment.js
 !/chatgpt-notes-capture/render.js
 !/chatgpt-notes-capture/conversation.js
+!/chatgpt-notes-capture/output.js
+!/chatgpt-notes-capture/folder.html
+!/chatgpt-notes-capture/folder.js
 !/chatgpt-notes-capture/popup.html
 !/chatgpt-notes-capture/popup.js
 !/chatgpt-notes-capture/styles.css

@@ -16,6 +16,13 @@
     const root = content.getBoundingClientRect();
     const boundaries = [Math.ceil(root.height)];
     const protectedRanges = [];
+    const sectionStarts = [];
+    const sections = [...content.querySelectorAll('h2')].filter(el=>!el.closest('blockquote,table,li,pre,figure') && el.getBoundingClientRect().height>0);
+    for (const heading of sections) {
+      // Include introductory material and initial padding in the first section.
+      if (heading === sections[0] && ![...content.querySelectorAll('p,h1,h3,pre,table,figure')].some(el=>el.getBoundingClientRect().height>0 && el.getBoundingClientRect().bottom<=heading.getBoundingClientRect().top)) continue;
+      sectionStarts.push(Math.floor(heading.getBoundingClientRect().top-root.top));
+    }
     const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,figure,hr,.katex-display,ul,ol,img,svg,canvas';
     const protectedSelector = 'p,li,pre,table,blockquote,figure,.katex-display,img,svg,canvas';
     for (const el of content.querySelectorAll(selector)) {
@@ -36,9 +43,9 @@
       const rect = el.getBoundingClientRect();
       boundaries.push(Math.ceil(rect.bottom - root.top));
     }
-    return {boundaries,protectedRanges};
+    return {boundaries,protectedRanges,sectionStarts};
   }
-  function setupOverlay(source, width, viewportHeight) {
+  function setupOverlay(source, width, viewportHeight, padding) {
     const {clone:content,background} = notesRender.cloneReply(source);
     const overlay = document.createElement('div');
     overlay.id = 'notes-capture-overlay';
@@ -47,7 +54,7 @@
     frame.style.cssText = `position:absolute!important;left:0!important;top:0!important;width:${width}px!important;height:${viewportHeight}px!important;overflow:hidden!important;background:white!important;`;
     overlay.style.setProperty('background',background,'important');
     frame.style.setProperty('background',background,'important');
-    content.style.cssText += `;box-sizing:border-box!important;width:${width}px!important;max-width:none!important;margin:0!important;padding:12px 24px!important;overflow:visible!important;position:relative!important;`;
+    content.style.cssText += `;box-sizing:border-box!important;width:${width}px!important;max-width:none!important;margin:0!important;padding:0 ${padding}px!important;overflow:visible!important;position:relative!important;`;
     frame.append(content);
     overlay.append(frame);
     document.documentElement.append(overlay);
@@ -59,7 +66,7 @@
     await image.decode();
     return image;
   }
-  async function captureReply(source, settings, sequence, setProgress, verifySource) {
+  async function captureReply(source, settings, sequence, setProgress, verifySource, replyNumber) {
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
     const dpr = window.devicePixelRatio;
@@ -71,14 +78,20 @@
     };
     if (settings.width > viewportW) throw new Error(`Chrome viewport is ${viewportW}px wide; increase window width to at least ${settings.width}px`);
     if (viewportH < 300) throw new Error('Chrome viewport is too short (minimum 300px)');
-    const {overlay, content, background} = setupOverlay(source, settings.width, viewportH);
+    const padding=settings.padding??24;
+    const {overlay, content, background} = setupOverlay(source, settings.width, viewportH,padding);
     try {
       await notesRender.waitForAssets(content);
       notesRender.assertNoOverflow(content);
       const height = Math.ceil(content.getBoundingClientRect().height);
       if (height <= 0 || height > 250000) throw new Error('Reply height is invalid or exceeds the 250,000 CSS-pixel safety limit');
       const layout = layoutBoundaries(content);
-      const plans = planSegments(height, layout.boundaries, settings.maxHeight, 0.35, layout.protectedRanges);
+      let plans = planSegments(height, layout.boundaries, settings.maxHeight-2*padding, 0.35, layout.protectedRanges, settings.segmentation === 'height' ? [] : layout.sectionStarts).map((plan,index)=>({...plan,page:index+1}));
+      if(settings.reviewSections) {
+        // Review the actual measured plan in the page, not the short-lived popup.
+        plans=await reviewPlans(overlay,plans,content,background,padding,replyNumber);
+        assertViewport();
+      }
       // Retain one viewport tile and one output canvas at a time.
       let scale = null;
       let tile = null;
@@ -105,10 +118,11 @@
         assertViewport();
         const canvas = document.createElement('canvas');
         canvas.width = settings.width;
-        canvas.height = plan.end - plan.start;
+        canvas.height = plan.end - plan.start + 2*padding;
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Cannot create canvas context');
         ctx.fillStyle = background;
+        ctx.imageSmoothingQuality='high';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Capturing image ${sequence}`}});
         for (let y = Math.floor(plan.start / viewportH) * viewportH; y < plan.end; y += viewportH) {
@@ -117,13 +131,13 @@
           if (!part) continue;
           const sy = Math.round(part.sourceY * scale);
           const sh = Math.round((part.sourceY + part.height) * scale) - sy;
-          ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY,settings.width,part.height);
+          ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY+padding,settings.width,part.height);
         }
         assertViewport();
         const png = canvas.toDataURL('image/png');
         const pageHeight = canvas.height;
         canvas.width = canvas.height = 0;
-        await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`});
+        await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
         results.push({number: sequence, height: pageHeight, forcedSplit: plan.forced});
         sequence += 1;
         await setProgress(sequence - settings.startNumber, plan.forced);
@@ -131,20 +145,38 @@
       return {sequence, results};
     } finally {overlay.remove();}
   }
+  async function reviewPlans(overlay,plans,content,background,padding,replyNumber) {
+    const panel=document.createElement('div');
+    panel.style.cssText='position:absolute;inset:0;z-index:10;background:#111e;color:#fff;display:flex;align-items:center;justify-content:center;font:14px system-ui;direction:ltr;';
+    const dialog=document.createElement('div');dialog.style.cssText='background:#20252d;color:white;width:min(540px,90vw);max-height:85vh;overflow:auto;padding:24px;border-radius:12px;box-sizing:border-box;';
+    dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Review capture pages');
+    const title=document.createElement('h2');title.textContent=`Review reply ${replyNumber}`;dialog.append(title);
+    const help=document.createElement('p');help.textContent='Choose pages to export. Click a page label to inspect its position. Selected pages are numbered consecutively from 1 across this session.';dialog.append(help);
+    const list=document.createElement('div');
+    const checks=[];
+    const confirm=document.createElement('button');confirm.type='button';confirm.style.cssText='padding:12px;background:#1664b4;color:white;border:0;border-radius:6px;margin:8px;';
+    const refresh=()=>{const count=checks.filter(c=>c.checked).length;confirm.textContent=`Capture ${count} selected pages`;confirm.disabled=count===0;};
+    const toggle=document.createElement('button');toggle.type='button';toggle.textContent='Select / clear all';toggle.onclick=()=>{const next=!checks.every(c=>c.checked);checks.forEach(c=>c.checked=next);refresh();};dialog.append(toggle);
+    plans.forEach((plan,i)=>{const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;align-items:center;margin:6px 0';const check=document.createElement('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label',`Include page ${i+1}`);check.onchange=refresh;checks.push(check);const button=document.createElement('button');button.type='button';button.textContent=`Page ${i+1}: ${plan.end-plan.start+2*padding}px${plan.forced?' — forced split':''}`;button.style.cssText='flex:1;text-align:left;padding:10px;background:#374151;color:white;border:1px solid #64748b;border-radius:6px;';button.addEventListener('click',()=>{content.style.transform=`translateY(-${plan.start}px)`;panel.style.background='#1118';dialog.style.marginLeft='auto';});row.append(check,button);list.append(row);});dialog.append(list);refresh();
+    const cancel=document.createElement('button');cancel.textContent='Cancel';cancel.style.cssText='padding:12px;background:#374151;color:white;border:0;border-radius:6px;margin:8px;';dialog.append(confirm,cancel);panel.append(dialog);overlay.append(panel);
+    try {return await new Promise((resolve,reject)=>{const stop=()=>{clearInterval(timer);reject(new Error('Cancelled'));};const timer=setInterval(()=>{if(cancelled||!overlay.isConnected)stop();},200);confirm.onclick=()=>{const selected=plans.filter((_,i)=>checks[i].checked);if(!selected.length)return;clearInterval(timer);resolve(selected);};cancel.onclick=()=>{cancelled=true;stop();};confirm.focus();});}
+    finally {panel.remove();content.style.transform='none';}
+  }
   async function run(settings) {
     const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');});
     const verify = () => notesConversation.assertUnchanged(selected,settings.scope);
     let number = settings.startNumber;
     let forcedSplits = 0;
-    await rpc('SET_STATUS', {status: {phase:'Capturing', count:0, totalReplies:selected.length, message:`Capturing ${selected.length} of ${loaded} loaded replies; full conversation coverage unknown`}});
+    await rpc('SET_STATUS', {status: {phase:'Capturing', count:0, totalReplies:selected.length,loadedReplies:loaded, message:`Capturing ${selected.length} of ${loaded} loaded replies; full conversation coverage unknown`}});
     for (let i=0; i<selected.length; i++) {
       if (cancelled) throw new Error('Cancelled');
       verify();
       const result = await captureReply(selected[i].content, settings, number, async (count, forced) => {
         if (forced) forcedSplits++;
         await rpc('SET_STATUS', {status:{phase:'Saving', count, message:`Saved ${count} image(s); reply ${i+1}/${selected.length}`}});
-      },verify);
+      },verify,i+1);
       number = result.sequence;
+      await rpc('SET_STATUS',{status:{phase:'Capturing',completedReplies:i+1,message:`Finished reply ${i+1}/${selected.length}`}});
     }
     verify();
     return {count:number-settings.startNumber, forcedSplits, replies:selected.length,loaded};

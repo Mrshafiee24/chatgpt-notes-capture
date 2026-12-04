@@ -12,6 +12,7 @@ function fixture() {
   const storage = {};
   let state = 'complete', listener, focused = true, ack = {ok:true}, removed;
   let downloadCalls = 0;
+  const requests=[];
   const event = () => ({addListener(){}});
   const chrome = {
     runtime:{id:'ext',onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},
@@ -19,15 +20,15 @@ function fixture() {
     tabs:{async query(){return [tab];},async sendMessage(){return ack;},async captureVisibleTab(){return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event()},
     windows:{async get(){return {focused};}},
     scripting:{async executeScript(){return [{documentId:'doc'}];}},
-    downloads:{async download(){downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async cancel(){}},
+    downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async cancel(){}},
   };
-  const boot=()=>vm.runInNewContext(code,{chrome,crypto:webcrypto,setTimeout,Date,console});
+  const boot=()=>vm.runInNewContext(code,{chrome,crypto:webcrypto,setTimeout,Date,console,importScripts:()=>{}});
   boot();
   const call=(message,from={id:'ext'})=>new Promise(resolve=>listener(message,from,resolve));
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,job,save,boot,sender,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls};
+  return {call,status,job,save,boot,sender,requests,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -60,4 +61,23 @@ test('cancellation prevents further screenshots and overrides completion',async(
 });
 test('start acknowledgement failure sets failed state',async()=>{
   const f=fixture();f.setAck({error:'already running'});assert.match((await f.call({type:'START',settings})).error,/already running/);assert.equal(f.status().phase,'Failed');
+});
+test('selected pages are numbered consecutively and manifest excludes private identifiers',async()=>{
+  const f=fixture();await f.call({type:'START',settings});
+  await f.job('SET_STATUS',{status:{phase:'Capturing',totalReplies:1,loadedReplies:3}});
+  for(const [number,page] of [[1,2],[2,4]]) {
+    const r=await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:`ChatGPT_Notes/test/${number}.png`,height:900,reply:1,page});assert.equal(r.ok,true);
+  }
+  await f.job('SET_STATUS',{status:{phase:'Capturing',completedReplies:1}});
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:2}});
+  assert.equal(f.status().phase,'Completed');
+  await f.call({type:'EXPORT_MANIFEST'});
+  const manifest=JSON.parse(decodeURIComponent(f.requests.at(-1).url.split(',')[1]));
+  assert.deepEqual(manifest.files.map(x=>[x.number,x.page]),[[1,2],[2,4]]);
+  assert.equal(manifest.imageCount,2);assert.equal(manifest.coverage.fullConversationVerified,false);
+  assert.ok(!JSON.stringify(manifest).includes('chatgpt.com'));assert.ok(!('downloadId' in manifest.files[0]));
+});
+test('invalid numbering and padding are rejected',async()=>{
+  const f=fixture();assert.match((await f.call({type:'START',settings:{...settings,startNumber:2}})).error,/start at 1/);
+  assert.match((await f.call({type:'START',settings:{...settings,padding:99}})).error,/padding/);
 });

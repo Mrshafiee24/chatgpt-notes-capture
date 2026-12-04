@@ -35,3 +35,8 @@ assert.equal(tileIntersection({start:200,end:300},0,100),null);
 assert.throws(()=>planSegments(10,[],0));
 assert.throws(()=>planSegments(-1,[],100));
 console.log('Protected boundaries and incremental tile coverage tests passed');
+assert.deepEqual(planSegments(1200,[400,800,1200],1350,.35,[],[400,800]),[{start:0,end:400,forced:false},{start:400,end:800,forced:false},{start:800,end:1200,forced:false}]);
+const semantic=planSegments(3000,[800,1400,2100,2600],1350,.35,[],[1400,2600]);
+assert.ok(semantic.some(p=>p.end===1400));assert.ok(semantic.some(p=>p.end===2600));assert.ok(semantic.every(p=>p.end-p.start<=1350));
+assert.equal(planSegments(900,[900],1350,.35,[{start:100,end:500}],[250]).length,1);
+console.log('Semantic section boundary tests passed');

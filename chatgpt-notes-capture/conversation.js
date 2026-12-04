@@ -2,20 +2,32 @@
 
 globalThis.notesConversation = (() => {
   const ROLE = '[data-message-author-role="assistant"]';
+  const MODERN = '[data-chatgpt-assistant-response]';
+  const BODY = '[data-response-body]';
+  const TURN = '[data-turn="assistant"],[data-author-role="assistant"],[data-message-role="assistant"]';
   const CONTENT = '.markdown,[class*="prose"],[data-message-content]';
   const STOP = '[data-testid="stop-button"],button[aria-label="Stop generating"],button[aria-label="Stop streaming"]';
-  const visible = el => el.isConnected && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden],[aria-hidden="true"],#notes-capture-overlay');
-  const generating = () => [...document.querySelectorAll(STOP)].some(visible) || [...document.querySelectorAll(ROLE+'[aria-busy="true"],'+ROLE+' [aria-busy="true"]')].some(visible);
+  const visible = el => el.isConnected && !el.closest('[hidden],[aria-hidden="true"],#notes-capture-overlay') && getComputedStyle(el).visibility !== 'hidden' && (el.getClientRects().length > 0 || (getComputedStyle(el).display==='contents' && [...el.children].some(visible)));
+  const generating = () => [...document.querySelectorAll(STOP)].some(visible) || [...document.querySelectorAll(`${ROLE}[aria-busy="true"],${ROLE} [aria-busy="true"],${MODERN}[aria-busy="true"],${MODERN} [aria-busy="true"]`)].some(visible);
   function discover() {
-    const root = document.querySelector('main') || document.body;
-    const messages = [...root.querySelectorAll(ROLE)].filter(el=>visible(el) && !el.parentElement?.closest(ROLE));
+    // ChatGPT layouts may have multiple main landmarks or put turns outside main.
+    // Prefer explicit message roles; use explicitly assistant-marked turn wrappers
+    // only where no assistant message node is present. Never infer role by text.
+    const messages = [...document.querySelectorAll(`${MODERN},${ROLE},${TURN}`)].filter(el=>{
+      if (!visible(el)) return false;
+      if (el.matches(MODERN)) return !el.parentElement?.closest(MODERN);
+      if (el.closest(MODERN) || el.querySelector(MODERN)) return false;
+      if (el.matches(ROLE)) return !el.parentElement?.closest(ROLE);
+      return !el.closest(ROLE) && !el.querySelector(ROLE) && !el.parentElement?.closest(TURN) && !el.querySelector('[data-message-author-role="user"]');
+    });
     const entries = [];
     const ids = new Set();
     for (const node of messages) {
-      const id = node.getAttribute('data-message-id') || node.closest('[data-message-id]')?.getAttribute('data-message-id') || null;
+      const modern = node.matches(MODERN);
+      const id = node.getAttribute('data-message-id') || node.closest('[data-message-id]')?.getAttribute('data-message-id') || (modern ? node.querySelector('[data-chatgpt-selection-message-id]')?.getAttribute('data-chatgpt-selection-message-id') : null) || null;
       if (id && ids.has(id)) continue;
       if (id) ids.add(id);
-      const candidates = (node.matches(CONTENT) ? [node] : [...node.querySelectorAll(CONTENT)]).filter(visible);
+      const candidates = (modern ? [...node.querySelectorAll(BODY)] : node.matches(CONTENT) ? [node] : [...node.querySelectorAll(CONTENT)]).filter(visible);
       const blocks = candidates.filter(el=>!candidates.some(other=>other!==el && other.contains(el)));
       // Multiple disjoint content blocks cannot safely be reduced to the first.
       const content = blocks.length===1 ? blocks[0] : null;
@@ -25,7 +37,7 @@ globalThis.notesConversation = (() => {
     return entries;
   }
   function select(entries,scope) {
-    if (!entries.length) throw new Error('No loaded assistant replies found');
+    if (!entries.length) throw new Error(`No loaded assistant replies found (modern response nodes: ${document.querySelectorAll(MODERN).length}, response bodies: ${document.querySelectorAll(BODY).length}, role nodes: ${document.querySelectorAll(ROLE).length}, assistant turn nodes: ${document.querySelectorAll(TURN).length}, content nodes: ${document.querySelectorAll(CONTENT).length}).`);
     const selected = scope==='all' ? entries : [entries.at(-1)];
     const missing = selected.filter(entry=>!entry.ready);
     if (missing.length) throw new Error(`${missing.length} selected assistant reply(s) cannot be captured: ${missing[0].reason}`);

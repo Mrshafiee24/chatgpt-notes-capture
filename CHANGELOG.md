@@ -2,7 +2,17 @@
 
 ## Unreleased
 
-- Establish repository boundaries, development documentation and continuous integration.
+- No changes planned for this release.
+
+## 1.6.1 — Academic capture and output management
+
+- Support the observed modern ChatGPT assistant-response and response-body attributes alongside legacy selectors.
+- Add H2-aware segmentation, 1100 × 1350 academic preset, configurable padding and persistent preferences.
+- Add measured-page review and selection with consecutive PNG names starting at 1.
+- Add optional local folder selection, direct writes, Chrome downloads fallback and capture manifest export.
+- Add structural diagnostics without conversation text, modern DOM regression coverage and mocked output tests.
+- Improve preference recovery, worker-response error handling, saved-file status and manifest review metadata.
+- All 13 Node tests and both synthetic Chrome fixtures passed. User reported successful practical RC1 acceptance; no exhaustive browser matrix is claimed.
 
 ## 1.5.0 — Conversation coverage (experimental)
 

@@ -1,4 +1,5 @@
 "use strict";
+importScripts("output.js");
 
 const STATUS_KEY = "captureStatus";
 const ACTIVE = new Set(["Preparing", "Capturing", "Saving", "Cancelling"]);
@@ -63,14 +64,21 @@ async function waitForDownload(id, jobId, timeoutMs = 120000) {
 }
 async function start(settings) {
   if (!validSettings(settings)) throw new Error("Invalid capture settings");
+  if(settings.startNumber!==1) throw new Error("Numbering must start at 1");
+  const padding=settings.padding??24;
+  if(![0,16,24,32].includes(padding)) throw new Error("Invalid page padding");
+  if(settings.segmentation && !["sections","height"].includes(settings.segmentation)) throw new Error("Invalid segmentation mode");
+  const destination=settings.destinationId?{id:settings.destinationId}:null;
+  if(destination) await notesOutput.directory(destination.id);
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   if (!tab?.id || !allowed(tab.url)) throw new Error("Open a chatgpt.com conversation in the active tab");
   const jobId = crypto.randomUUID();
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
-    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:settings.startNumber, session:settings.session, message:"Starting capture"});
+    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], completedReplies:0, message:"Starting capture"});
   });
   try {
+    if(destination) await notesOutput.sessionDirectory(destination.id,settings.session,true);
     const [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:["segment.js","render.js","conversation.js","content.js"]});
     if (!injection?.documentId) throw new Error("Unable to identify capture document");
     await updateJob(jobId, state => {
@@ -86,10 +94,36 @@ async function start(settings) {
   }
 }
 async function handle(message, sender) {
-  if (message.type === "START" || message.type === "CANCEL" || message.type === "GET_STATUS") {
+  if (["START","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","CHOOSE_FOLDER","SHOW_OUTPUT"].includes(message.type)) {
     if (sender.tab || sender.id !== chrome.runtime.id) throw new Error("Untrusted control request");
     if (message.type === "START") return start(message.settings);
     if (message.type === "GET_STATUS") return {state:await readStatus()};
+    if (message.type === "CHOOSE_FOLDER") {await chrome.tabs.create({url:chrome.runtime.getURL("folder.html")});return {ok:true};}
+    if (message.type === "SHOW_OUTPUT") {
+      const state=await readStatus();
+      if(state.destinationId) throw new Error("Open your selected folder in File Explorer, then open the session subfolder shown in the popup.");
+      const last=state.files?.at(-1);
+      if(!Number.isInteger(last?.downloadId)) throw new Error("No completed Chrome download is available yet.");
+      await chrome.downloads.show(last.downloadId);return {ok:true};
+    }
+    if (message.type === "SHOW_DOWNLOADS") {await chrome.tabs.create({url:"chrome://downloads/"});return {ok:true};}
+    if (message.type === "EXPORT_MANIFEST") {
+      const state=await readStatus();
+      if (!state.jobId || ACTIVE.has(state.phase)) throw new Error("Finish or cancel the current capture before exporting its manifest");
+      if (!/^[A-Za-z0-9_-]{1,80}$/.test(state.session || "")) throw new Error("No valid capture session available");
+      const manifest={schemaVersion:1,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},imageCount:state.count,files:(state.files||[]).map(({downloadId,...file})=>file)};
+      // Intentionally exclude conversation URLs, text, tab/document IDs and local absolute paths.
+      const dataUrl="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(manifest,null,2));
+      if(state.destinationId) {
+        const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+        const name=`capture_manifest${state.manifestExports?`_${state.manifestExports}`:""}.json`;
+        await notesOutput.writeFile(dir,name,dataUrl);
+        await transaction(async()=>{const current=await readStatus();if(current.jobId===state.jobId) await chrome.storage.local.set({[STATUS_KEY]:{...current,manifestExports:(current.manifestExports||0)+1}});});
+        return {ok:true,completed:true,filename:name};
+      }
+      const id=await chrome.downloads.download({url:dataUrl,filename:`ChatGPT_Notes/${state.session}/capture_manifest.json`,conflictAction:"uniquify",saveAs:false});
+      return {ok:true,downloadId:id};
+    }
     const state = await transaction(async () => {
       const current = await readStatus();
       if (!ACTIVE.has(current.phase)) return null;
@@ -124,11 +158,17 @@ async function handle(message, sender) {
       });
       let downloadId;
       try {
-        downloadId = await chrome.downloads.download({url:message.dataUrl,filename:expected,conflictAction:"uniquify",saveAs:false});
-        await updateJob(state.jobId,s=>({...s,downloadId}));
-        await waitForDownload(downloadId,state.jobId);
-      await updateJob(state.jobId,s=>({...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,downloadId:null,message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`}));
-        return {downloadId};
+        let item;
+        if(state.destinationId) {
+          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          item=await notesOutput.writeFile(dir,`${state.nextNumber}.png`,message.dataUrl,async()=>{await getJob(message,sender);});
+        } else {
+          downloadId = await chrome.downloads.download({url:message.dataUrl,filename:expected,conflictAction:"uniquify",saveAs:false});
+          await updateJob(state.jobId,s=>({...s,downloadId}));
+          item=await waitForDownload(downloadId,state.jobId);
+        }
+        await updateJob(state.jobId,s=>({...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,downloadId:null,files:[...(s.files||[]),{number:s.nextNumber,filename:item.filename?.split(/[\\/]/).at(-1)||`${s.nextNumber}.png`,downloadId:downloadId??null,bytes:item.fileSize??null,width:s.settings?.width??null,height:Number.isInteger(message.height)?message.height:null,reply:Number.isInteger(message.reply)?message.reply:null,page:Number.isInteger(message.page)?message.page:null,forcedSplit:message.forcedSplit===true}],message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`}));
+        return {ok:true,downloadId};
       } catch (error) {
         if (downloadId != null) await chrome.downloads.cancel(downloadId).catch(()=>{});
         await updateJob(state.jobId,s=>({...s,downloadPending:false,downloadId:null})).catch(()=>{});
@@ -136,11 +176,11 @@ async function handle(message, sender) {
       }
     }
     case "SET_STATUS": {
-      const {phase,message:detail,totalReplies} = message.status || {};
+      const {phase,message:detail,totalReplies,loadedReplies,completedReplies} = message.status || {};
       if (!["Capturing","Saving"].includes(phase)) throw new Error("Invalid progress phase");
       await updateJob(state.jobId,s=>{
         if (s.phase === "Cancelling") throw new Error("Cancelled");
-        return {...s,phase,message:String(detail || ""),...(Number.isInteger(totalReplies)?{totalReplies}:{})};
+        return {...s,phase,message:String(detail || ""),...(Number.isInteger(totalReplies)&&totalReplies>0?{totalReplies}:{}),...(Number.isInteger(loadedReplies)&&loadedReplies>0?{loadedReplies}:{}),...(Number.isInteger(completedReplies)&&completedReplies>=0&&completedReplies<=(s.totalReplies||0)?{completedReplies}:{})};
       });
       return {ok:true};
     }
@@ -148,7 +188,7 @@ async function handle(message, sender) {
       const {phase,count,message:detail} = message.result || {};
       if (!["Completed","Failed","Cancelled"].includes(phase)) throw new Error("Invalid terminal phase");
       await updateJob(state.jobId,s=>{
-        const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && (s.downloadPending || count !== s.count || s.count < 1) ? "Failed" : phase;
+        const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && (s.downloadPending || count !== s.count || s.count < 1 || (s.totalReplies!=null && s.completedReplies!==s.totalReplies)) ? "Failed" : phase;
         return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Download count mismatch" : String(detail || finalPhase)};
       });
       return {ok:true};

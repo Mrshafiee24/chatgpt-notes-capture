@@ -1,4 +1,4 @@
-# ChatGPT Notes Capture v1.5.0
+# ChatGPT Notes Capture v1.6.1
 
 Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots of rendered assistant replies on the **currently open** `chatgpt.com` tab. Does not launch another browser, request credentials, or upload content to a third party.
 
@@ -6,9 +6,9 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 
 1. In Chrome open `chrome://extensions`, enable **Developer mode**, select **Load unpacked** and choose the `chatgpt-notes-capture` folder.
 2. Open the desired ChatGPT conversation in your existing logged-in Chrome session. Wait until generation has completed. For **All loaded responses**, scroll through the chat first to cause older content to load, if applicable.
-3. Maximize Chrome and ensure its content viewport is at least as wide as the requested width (default 1100 CSS px). Open the extension popup, choose scope, width, max height, starting number and folder label, then click **Capture notes**.
+3. Maximize Chrome and ensure its content viewport is at least as wide as the requested width (default 1100 CSS px). Open the extension popup and choose scope, segmentation, dimensions, padding and session name. Optionally choose a writable destination folder and return to the conversation. Enable review if desired, then click **Capture notes**.
 4. Keep Chrome focused on this tab while capturing. Reopen the popup to inspect status or cancel.
-5. Files go to `Downloads/ChatGPT_Notes/<label>_<timestamp>_<random-id>/1.png`, `2.png`, etc. Each new run uses a timestamp and random suffix. Chrome may append a suffix if a file collides.
+5. In review mode select the desired pages and confirm. Files go to the chosen folder's session subdirectory or `Downloads/ChatGPT_Notes/<label>_<timestamp>_<random-id>/1.png`, `2.png`, etc. Each new run starts at 1. Export the optional JSON manifest from the popup after completion.
 
 ## Implementation
 
@@ -18,6 +18,7 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 - `segment.js` provides a pure segmentation function; `tests/segment.test.js` tests it.
 - `render.js` preserves computed direction, typography, colors and canvas pixels, waits for visible assets and rejects horizontal overflow.
 - `conversation.js` discovers loaded assistant replies, selects a scope, waits for stable content and detects changes during capture.
+- `output.js` and `folder.*` manage local directory handles and direct writes. File System Access support and permission are required for chosen folders; Chrome downloads remains available.
 
 ## Known limitations and acceptance status
 
@@ -26,15 +27,15 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 - Protected intervals keep paragraphs, equations, tables, code, figures and list items intact when a suitable boundary exists. Headings are grouped with following content. Oversized groups may require forced cuts; status reports the forced split count.
 - Incremental assembly retains one cached screenshot tile and one output canvas rather than all tiles. Individual replies exceeding 250,000 CSS pixels are rejected. This is a safety guard, not a measured browser capacity. If capture fails, previously completed downloads remain on disk.
 - Image output resolution is the user-requested **CSS pixel** width; source screenshot pixels are resampled. Keep normal Chrome zoom for reproducibility. Width above the current CSS viewport is rejected.
-- Downloads are counted only after Chrome reports completion; interruption or a 120-second timeout causes failure. Actual PNG content and live-browser behavior still need verification.
+- Downloads are counted only after Chrome reports completion; interruption or a 120-second timeout causes failure. Direct writes are checked after closing the file. The user reported successful RC1 practical acceptance; detailed per-case live logs were not collected.
 - Chrome requires its tab to be foregrounded for `captureVisibleTab`. Avoid changing windows/tabs, resizing, zooming, or scrolling while capturing.
-- Requires Chrome 106 or newer. JavaScript checks and mocked lifecycle tests can run via `node --check` (per file) and `node --test tests/background.test.js tests/segment.test.js`. A real Chrome end-to-end RTL/KaTeX/large-conversation test is required before marking the extension verified.
+- Requires Chrome 106 or newer for core capture. JavaScript checks and mocked lifecycle/output tests can run via `node --check` (per file) and `node --test tests/background.test.js tests/segment.test.js tests/output.test.js`. Large conversations and arbitrary widgets are not exhaustively verified.
 - The synthetic rendering fixture passed in installed Google Chrome. Run `python tests/render_fixture.py` with Playwright installed. Its formula-like text is not actual KaTeX, and it does not exercise the extension screenshot or download APIs.
 - The synthetic conversation fixture passed in installed Google Chrome. Run `python tests/conversation_fixture.py`; it does not verify the selectors against the live ChatGPT UI.
 
 ## Privacy and permissions
 
-Requires `activeTab`, `scripting`, `downloads`, `storage` and `https://chatgpt.com/*` host permission. Screenshots are created locally and passed only between extension components and Chrome's Downloads API. Content is never sent to an external server by the extension.
+Requires `activeTab`, `scripting`, `downloads`, `storage` and `https://chatgpt.com/*` host permission. Screenshots are created locally and saved using Chrome downloads or a user-authorized directory handle. The extension does not intentionally send captured content to an external server.
 
 ## Troubleshooting
 

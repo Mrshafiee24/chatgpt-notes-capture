@@ -1,0 +1,40 @@
+# ChatGPT Notes Capture v1.1.0
+
+Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots of rendered assistant replies on the **currently open** `chatgpt.com` tab. Does not launch another browser, request credentials, or upload content to a third party.
+
+## Install
+
+1. In Chrome open `chrome://extensions`, enable **Developer mode**, select **Load unpacked** and choose the `chatgpt-notes-capture` folder.
+2. Open the desired ChatGPT conversation in your existing logged-in Chrome session. Wait until generation has completed. For **All loaded responses**, scroll through the chat first to cause older content to load, if applicable.
+3. Maximize Chrome and ensure its content viewport is at least as wide as the requested width (default 1100 CSS px). Open the extension popup, choose scope, width, max height, starting number and folder label, then click **Capture notes**.
+4. Keep Chrome focused on this tab while capturing. Reopen the popup to inspect status or cancel.
+5. Files go to `Downloads/ChatGPT_Notes/ML_Notes_YYYYMMDDhhmmss/1.png`, `2.png`, etc. Each new run uses a distinct timestamped folder. Chrome may append a suffix if a folder/file collides.
+
+## Implementation
+
+- `popup.*` validates settings and shows persistent status.
+- `background.js` validates the active trusted tab, injects scripts, makes visible-tab screenshots, and requests downloads.
+- `content.js` selects assistant DOM nodes, clones rendered content inside a temporary screen overlay, splits near block boundaries and assembles viewport screenshots into PNGs.
+- `segment.js` provides a pure segmentation function; `tests/segment.test.js` tests it.
+
+## Known limitations and acceptance status
+
+- Capture uses the DOM **currently loaded** in ChatGPT. Virtualized or unloaded older messages are **not guaranteed**. In All mode the status shows the loaded reply count, not the conversation's server-side total.
+- Only currently rendered messages are supported. Images and custom canvases, cross-origin embedded objects, CSS-dependent elements, and collapsed content may not reproduce perfectly in the clone. The browser's fonts and styles still apply. Some interactive controls are removed from the clone.
+- Content taller than `maxHeight` with no suitable block boundary is cut as a last resort; status reports the number of forced splits. Math/large tables may consequently be cut.
+- Individual replies exceeding 25,000 CSS pixels are rejected to limit screenshot memory usage. If a conversation contains such replies, capture ends with **Failed** and already initiated downloads remain on disk.
+- Image output resolution is the user-requested **CSS pixel** width; source screenshot pixels are resampled. Keep normal Chrome zoom for reproducibility. Width above the current CSS viewport is rejected.
+- Download initiation is counted, but Chrome download completion or file content validation is not yet independently tracked. Failed downloads may appear in Chrome's Downloads page.
+- Chrome requires its tab to be foregrounded for `captureVisibleTab`. Avoid changing windows/tabs, resizing, zooming, or scrolling while capturing.
+- JavaScript checks and planner tests can run via `node --check *.js` (per file) and `node tests/segment.test.js`. A real Chrome end-to-end RTL/KaTeX/large-conversation test is required before marking the extension verified.
+
+## Privacy and permissions
+
+Requires `activeTab`, `scripting`, `downloads`, `storage` and `https://chatgpt.com/*` host permission. Screenshots are created locally and passed only between extension components and Chrome's Downloads API. Content is never sent to an external server by the extension.
+
+## Troubleshooting
+
+- **No assistant replies found:** Confirm the ChatGPT page loaded and recent answers are visible; changes to ChatGPT DOM may require selector updates.
+- **Viewport too narrow:** Increase Chrome window size or lower Width.
+- **Cannot capture current tab:** Keep the page in the active, focused Chrome window.
+- **Missing screenshots:** Inspect `chrome://downloads` and extension service-worker console (`chrome://extensions` > Inspect views).

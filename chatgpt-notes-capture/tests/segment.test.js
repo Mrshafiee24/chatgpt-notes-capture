@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const {planSegments} = require('../segment.js');
+assert.deepEqual(planSegments(200, [100,200], 300), [{start:0,end:200,forced:false}]);
+const result=planSegments(1200,[350,700,1100,1200],500);
+assert.equal(result.at(-1).end,1200);
+assert.ok(result.every(v=>v.end>v.start&&v.end-v.start<=500));
+assert.equal(result[0].end,350);
+const forced=planSegments(900,[900],400);
+assert.equal(forced[0].forced,true);
+assert.equal(forced.reduce((s,v)=>s+v.end-v.start,0),900);
+console.log('Segment planner tests passed');

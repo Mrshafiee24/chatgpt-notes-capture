@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"><title>ChatGPT Notes Capture</title></head>
+<body><main><h1>Notes Capture</h1><p class="subtitle">Local screenshots from the current ChatGPT tab</p>
+<form id="settings"><label>Capture scope<select id="scope"><option value="last">Last assistant response</option><option value="all">All loaded assistant responses</option></select></label>
+<div class="row"><label>Width (px)<input id="width" type="number" min="500" max="2200" value="1100" required></label><label>Max height (px)<input id="height" type="number" min="300" max="5000" value="1400" required></label></div>
+<div class="row"><label>Start number<input id="start" type="number" min="1" max="999999" value="1" required></label><label>Folder label<input id="folder" type="text" maxlength="36" value="ML_Notes" pattern="[A-Za-z0-9_-]+" required></label></div>
+<button id="startBtn" type="submit">Capture notes</button><button type="button" class="secondary" id="cancelBtn">Cancel capture</button></form>
+<div class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><small id="saved"></small></div>
+<p class="help">Keep this tab visible during capture. PNG files are saved in Downloads/ChatGPT_Notes/&lt;folder&gt;_&lt;timestamp&gt;/.</p></main><script src="popup.js"></script></body></html>

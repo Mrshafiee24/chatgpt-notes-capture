@@ -1,0 +1,25 @@
+name: Extension checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JavaScript syntax
+        run: |
+          for file in chatgpt-notes-capture/*.js; do
+            node --check "$file" || exit 1
+          done
+      - name: Validate manifest and assets
+        run: |
+          node -e 'const fs=require("node:fs"); const p="chatgpt-notes-capture/"; const m=JSON.parse(fs.readFileSync(p+"manifest.json","utf8")); if(m.manifest_version!==3) throw Error("Expected MV3"); for(const f of [m.background.service_worker,m.action.default_popup,"content.js","segment.js","popup.js","styles.css"]) if(!fs.existsSync(p+f)) throw Error("Missing asset: "+f);'
+      - name: Unit tests
+        run: node --test chatgpt-notes-capture/tests/*.test.js

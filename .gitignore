@@ -1,0 +1,24 @@
+# Deny by default: only reviewed project files belong in this repository.
+/*
+!/.gitignore
+!/README.md
+!/CHANGELOG.md
+!/CONTRIBUTING.md
+!/ROADMAP.md
+!/LICENSE
+!/.github/
+!/.github/workflows/
+!/.github/workflows/ci.yml
+!/chatgpt-notes-capture/
+/chatgpt-notes-capture/*
+!/chatgpt-notes-capture/manifest.json
+!/chatgpt-notes-capture/background.js
+!/chatgpt-notes-capture/content.js
+!/chatgpt-notes-capture/segment.js
+!/chatgpt-notes-capture/popup.html
+!/chatgpt-notes-capture/popup.js
+!/chatgpt-notes-capture/styles.css
+!/chatgpt-notes-capture/README.md
+!/chatgpt-notes-capture/tests/
+/chatgpt-notes-capture/tests/*
+!/chatgpt-notes-capture/tests/*.test.js

@@ -1,6 +1,6 @@
 # Roadmap
 
-The existing manifest version (1.1.0) is retained to avoid confusion with installed copies. It is an experimental baseline, not a stability claim. Future changes use semantic versioning; release readiness is tracked separately.
+The initial manifest version (1.1.0) was retained for the repository baseline. Version 1.2.0 implements M1 and remains experimental until live-browser acceptance. Future changes use semantic versioning; release readiness is tracked separately.
 
 | Milestone | Scope | Acceptance gate |
 | --- | --- | --- |

@@ -5,10 +5,11 @@
   globalThis.__notesCaptureListenerInstalled = true;
   let running = false;
   let cancelled = false;
+  let jobId = null;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function rpc(type, extras = {}) {
-    const result = await chrome.runtime.sendMessage({type, ...extras});
-    if (result?.error) throw new Error(result.error);
+    const result = await chrome.runtime.sendMessage({type, jobId, ...extras});
+    if (!result || result.error) throw new Error(result?.error || 'Capture worker did not respond');
     return result;
   }
   function getMessages() {
@@ -62,6 +63,12 @@
   async function captureReply(source, settings, sequence, setProgress) {
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
+    const dpr = window.devicePixelRatio;
+    const assertViewport = () => {
+      if (cancelled) throw new Error('Cancelled');
+      if (document.visibilityState !== 'visible' || window.innerWidth !== viewportW || window.innerHeight !== viewportH || window.devicePixelRatio !== dpr) throw new Error('Viewport or zoom changed during capture');
+      if (!source.isConnected) throw new Error('Source reply is no longer loaded');
+    };
     if (settings.width > viewportW) throw new Error(`Chrome viewport is ${viewportW}px wide; increase window width to at least ${settings.width}px`);
     if (viewportH < 300) throw new Error('Chrome viewport is too short (minimum 300px)');
     const {overlay, content} = setupOverlay(source, settings.width, viewportH);
@@ -75,20 +82,23 @@
       // Only a viewport-sized frame is captured each time; never allocate a full-reply canvas.
       let scale = null;
       for (let y = 0; y < height; y += viewportH) {
-        if (cancelled) throw new Error('Cancelled');
+        assertViewport();
         content.style.transform = `translateY(-${y}px)`;
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
         await sleep(650); // captureVisibleTab is rate limited by Chrome.
+        assertViewport();
         const screenshot = await rpc('CAPTURE_SCREEN');
         const image = await decode(screenshot.dataUrl);
+        assertViewport();
         const thisScale = image.width / viewportW;
+        if (Math.abs(image.height - viewportH * thisScale) > 2) throw new Error('Screenshot dimensions do not match viewport');
         if (scale === null) scale = thisScale;
         if (Math.abs(thisScale - scale) > 0.01) throw new Error('Screenshot scale changed mid-capture');
         tiles.push({y, image});
       }
       const results = [];
       for (const plan of plans) {
-        if (cancelled) throw new Error('Cancelled');
+        assertViewport();
         const canvas = document.createElement('canvas');
         canvas.width = settings.width;
         canvas.height = plan.end - plan.start;
@@ -130,19 +140,20 @@
     return {count:number-settings.startNumber, forcedSplits, replies:selected.length};
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message.type === 'CANCEL_CAPTURE') {cancelled = true;sendResponse({ok:true});return;}
+    if (message.type === 'CANCEL_CAPTURE') {if (running && message.jobId === jobId) {cancelled = true;sendResponse({ok:true});} else sendResponse({error:'No matching job'});return;}
     if (message.type !== 'START_CAPTURE') return;
     if (running) {sendResponse({error:'Capture already active'});return;}
     const settings = message.settings;
     if (!settings || !['all','last'].includes(settings.scope) || !Number.isInteger(settings.width) || settings.width < 500 || settings.width > 2200 || !Number.isInteger(settings.maxHeight) || settings.maxHeight < 300 || settings.maxHeight > 5000 || !Number.isInteger(settings.startNumber) || settings.startNumber < 1 || settings.startNumber > 999999 || !/^[a-zA-Z0-9_-]+$/.test(settings.session)) {
       sendResponse({error:'Invalid capture settings'});return;
     }
-    running = true;cancelled = false;
+    if (typeof message.jobId !== 'string') {sendResponse({error:'Missing job ID'});return;}
+    running = true;cancelled = false;jobId = message.jobId;
     sendResponse({ok:true});
     run(settings).then(async result => {
-      await rpc('SET_STATUS', {status:{phase:'Completed',count:result.count,message:`${result.replies} replies; ${result.count} PNGs; ${result.forcedSplits} forced splits`}});
+      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies} replies; ${result.count} PNGs; ${result.forcedSplits} forced splits`}});
     }).catch(async error => {
-      await rpc('SET_STATUS', {status:{phase:cancelled?'Cancelled':'Failed',message:String(error.message || error)}}).catch(()=>{});
-    }).finally(async () => {running=false;await rpc('JOB_FINISHED').catch(()=>{});});
+      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Failed',message:String(error.message || error)}}).catch(()=>{});
+    }).finally(() => {running=false;jobId=null;});
   });
 })();

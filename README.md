@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Development status:** experimental prototype (1.1.0). Static checks and segmentation unit tests pass; live-browser acceptance testing is pending. Do not treat the current build as a stable release.
+**Development status:** experimental build (1.2.0). Static checks, segmentation tests and mocked Chrome job lifecycle tests pass; live-browser acceptance testing is pending. Do not treat the current build as a stable release.
 
 ## Install for development
 
@@ -12,7 +12,7 @@ A local-first Chrome extension for capturing rendered ChatGPT academic notes as 
 4. Open an existing ChatGPT conversation, wait for the response to finish, and open the extension popup.
 5. Select capture scope, image dimensions, numbering and output folder label. Keep the ChatGPT tab visible throughout capture.
 
-Output is stored under Chrome's configured download directory, in `ChatGPT_Notes/<label>_<timestamp>/`.
+Requires Chrome 106 or newer. Output is stored under Chrome's configured download directory, in `ChatGPT_Notes/<label>_<timestamp>_<random-id>/`.
 
 ## Architecture
 
@@ -23,7 +23,7 @@ Output is stored under Chrome's configured download directory, in `ChatGPT_Notes
 | `background.js` | Active-tab capture, download requests and job status |
 | `content.js` | Assistant DOM selection, capture overlay and image assembly |
 | `segment.js` | Pure content segmentation planner |
-| `tests/segment.test.js` | Planner unit tests |
+| `tests/*.test.js` | Planner and mocked Chrome lifecycle tests |
 
 All paths in the table are relative to `chatgpt-notes-capture/`. That directory is the canonical source; extracted release copies are not development sources.
 
@@ -33,7 +33,7 @@ Requires Node.js 22 or newer. No npm dependencies are needed for the current che
 
 ```powershell
 Get-ChildItem .\chatgpt-notes-capture\*.js | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE -ne 0) { throw $_.Name } }
-node --test .\chatgpt-notes-capture\tests\segment.test.js
+node --test .\chatgpt-notes-capture\tests\background.test.js .\chatgpt-notes-capture\tests\segment.test.js
 ```
 
 GitHub Actions runs syntax, manifest asset and unit-test checks on pushes and pull requests.
@@ -44,7 +44,7 @@ GitHub Actions runs syntax, manifest asset and unit-test checks on pushes and pu
 - The capture overlay uses a cloned DOM; RTL, KaTeX, complex images, theme fidelity and overflow require real-browser testing.
 - Chrome's visible-tab capture requires the target tab to remain active. The requested width cannot exceed the viewport width.
 - Oversized content may require a forced split. Replies above 25,000 CSS pixels currently fail explicitly.
-- Download initiation is counted; actual successful file completion is not yet verified by the extension.
+- Downloads are counted only after Chrome reports completion. PNG content and real-browser behavior still require integration validation.
 
 ## Privacy
 

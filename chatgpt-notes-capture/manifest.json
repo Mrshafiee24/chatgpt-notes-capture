@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ChatGPT Notes Capture",
-  "version": "1.1.0",
+  "version": "1.2.0",
+  "minimum_chrome_version": "106",
   "description": "Save academic ChatGPT replies as numbered local PNG notes.",
   "permissions": ["activeTab", "scripting", "downloads", "storage"],
   "host_permissions": ["https://chatgpt.com/*"],

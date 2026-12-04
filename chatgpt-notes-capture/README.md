@@ -1,4 +1,4 @@
-# ChatGPT Notes Capture v1.1.0
+# ChatGPT Notes Capture v1.2.0
 
 Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots of rendered assistant replies on the **currently open** `chatgpt.com` tab. Does not launch another browser, request credentials, or upload content to a third party.
 
@@ -8,7 +8,7 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 2. Open the desired ChatGPT conversation in your existing logged-in Chrome session. Wait until generation has completed. For **All loaded responses**, scroll through the chat first to cause older content to load, if applicable.
 3. Maximize Chrome and ensure its content viewport is at least as wide as the requested width (default 1100 CSS px). Open the extension popup, choose scope, width, max height, starting number and folder label, then click **Capture notes**.
 4. Keep Chrome focused on this tab while capturing. Reopen the popup to inspect status or cancel.
-5. Files go to `Downloads/ChatGPT_Notes/ML_Notes_YYYYMMDDhhmmss/1.png`, `2.png`, etc. Each new run uses a distinct timestamped folder. Chrome may append a suffix if a folder/file collides.
+5. Files go to `Downloads/ChatGPT_Notes/<label>_<timestamp>_<random-id>/1.png`, `2.png`, etc. Each new run uses a timestamp and random suffix. Chrome may append a suffix if a file collides.
 
 ## Implementation
 
@@ -24,9 +24,9 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 - Content taller than `maxHeight` with no suitable block boundary is cut as a last resort; status reports the number of forced splits. Math/large tables may consequently be cut.
 - Individual replies exceeding 25,000 CSS pixels are rejected to limit screenshot memory usage. If a conversation contains such replies, capture ends with **Failed** and already initiated downloads remain on disk.
 - Image output resolution is the user-requested **CSS pixel** width; source screenshot pixels are resampled. Keep normal Chrome zoom for reproducibility. Width above the current CSS viewport is rejected.
-- Download initiation is counted, but Chrome download completion or file content validation is not yet independently tracked. Failed downloads may appear in Chrome's Downloads page.
+- Downloads are counted only after Chrome reports completion; interruption or a 120-second timeout causes failure. Actual PNG content and live-browser behavior still need verification.
 - Chrome requires its tab to be foregrounded for `captureVisibleTab`. Avoid changing windows/tabs, resizing, zooming, or scrolling while capturing.
-- JavaScript checks and planner tests can run via `node --check *.js` (per file) and `node tests/segment.test.js`. A real Chrome end-to-end RTL/KaTeX/large-conversation test is required before marking the extension verified.
+- Requires Chrome 106 or newer. JavaScript checks and mocked lifecycle tests can run via `node --check` (per file) and `node --test tests/background.test.js tests/segment.test.js`. A real Chrome end-to-end RTL/KaTeX/large-conversation test is required before marking the extension verified.
 
 ## Privacy and permissions
 

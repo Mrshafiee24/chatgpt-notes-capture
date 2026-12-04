@@ -6,19 +6,23 @@ const path = require('node:path');
 const {webcrypto} = require('node:crypto');
 const code = fs.readFileSync(path.join(__dirname,'../background.js'),'utf8');
 const settings = {scope:'last',width:1100,maxHeight:1400,startNumber:1,session:'test'};
+test('background script does not register handlers outside an extension runtime',()=>{
+  assert.doesNotThrow(()=>vm.runInNewContext(code,{chrome:{},importScripts:()=>{throw Error('Unexpected import');}}));
+});
 function fixture() {
   const tab = {id:1,windowId:2,url:'https://chatgpt.com/c/test'};
   const sender = {tab,frameId:0,documentId:'doc'};
   const storage = {};
   let state = 'complete', listener, focused = true, ack = {ok:true}, removed;
   let downloadCalls = 0;
+  let activated, focusChanged, captureHook=()=>{};
   const requests=[];
   const event = () => ({addListener(){}});
   const chrome = {
     runtime:{id:'ext',onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},
     storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){Object.assign(storage,structuredClone(value));}}},
-    tabs:{async query(){return [tab];},async sendMessage(){return ack;},async captureVisibleTab(){return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event()},
-    windows:{async get(){return {focused};}},
+    tabs:{async query(){return [tab];},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
+    windows:{async get(){return {focused};},onFocusChanged:{addListener(fn){focusChanged=fn;}}},
     scripting:{async executeScript(){return [{documentId:'doc'}];}},
     downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async cancel(){}},
   };
@@ -28,7 +32,7 @@ function fixture() {
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,job,save,boot,sender,requests,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls};
+  return {call,status,job,save,boot,sender,requests,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -50,9 +54,30 @@ test('wrong document or filename cannot request a download',async()=>{
   assert.match((await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'bad.png'})).error,/filename/);
   assert.equal(f.downloadCalls(),0);
 });
-test('background tab is rejected',async()=>{
+test('background tab pauses and resumes without capturing or resetting numbering',async()=>{
   const f=fixture();await f.call({type:'START',settings});f.setFocus(false);
-  assert.match((await f.job('CAPTURE_SCREEN')).error,/focused/);
+  assert.equal((await f.job('CAPTURE_SCREEN')).paused,true);assert.equal(f.status().phase,'Paused');
+  assert.equal(f.status().nextNumber,1);assert.equal(f.downloadCalls(),0);
+  assert.match((await f.call({type:'START',settings})).error,/already running/);
+  f.setFocus(true);assert.equal((await f.job('WAIT_VISIBLE')).ready,true);
+  assert.equal(f.status().phase,'Capturing');assert.equal((await f.job('CAPTURE_SCREEN')).dataUrl,'data:image/png;base64,abc');
+});
+test('paused job can be cancelled',async()=>{
+  const f=fixture();await f.call({type:'START',settings});
+  assert.equal((await f.job('WAIT_VISIBLE',{hidden:true})).paused,true);
+  await f.call({type:'CANCEL'});assert.equal(f.status().phase,'Cancelling');
+  assert.match((await f.job('WAIT_VISIBLE')).error,/Cancelled/);
+  await f.job('JOB_FINISHED',{result:{phase:'Cancelled',count:0}});assert.equal(f.status().phase,'Cancelled');
+});
+test('rapid tab or window switching discards in-flight screenshot and preserves saved numbering',async()=>{
+  const f=fixture();await f.call({type:'START',settings});await f.save();
+  for(const transition of [f.switchAwayAndBack,f.focusAwayAndBack]) {
+    f.setCaptureHook(transition);
+    const result=await f.job('CAPTURE_SCREEN');assert.equal(result.paused,true);assert.equal(result.dataUrl,undefined);
+    assert.equal(f.status().phase,'Paused');assert.equal(f.status().count,1);assert.equal(f.status().nextNumber,2);
+    f.setCaptureHook(()=>{});assert.equal((await f.job('WAIT_VISIBLE')).ready,true);
+    assert.equal((await f.job('CAPTURE_SCREEN')).dataUrl,'data:image/png;base64,abc');
+  }
 });
 test('cancellation prevents further screenshots and overrides completion',async()=>{
   const f=fixture();await f.call({type:'START',settings});await f.call({type:'CANCEL'});

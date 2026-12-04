@@ -24,7 +24,7 @@ async function refresh() {
   $('phase').textContent = state?.phase || 'Idle';
   $('message').textContent = state?.message || 'Open a ChatGPT conversation to begin.';
   $('saved').textContent = state?.count ? `${state.count} image(s) saved` : '';
-  const active=['Preparing','Capturing','Saving','Cancelling'].includes(state?.phase);
+  const active=['Preparing','Capturing','Saving','Paused','Cancelling'].includes(state?.phase);
   $('startBtn').disabled = active;
   $('exportBtn').disabled = active || !state?.jobId;
   $('showOutputBtn').disabled=active || !state?.count || !!state?.destinationId;
@@ -36,7 +36,7 @@ async function refresh() {
   $('progress').value=state?.completedReplies||0;
   $('replies').textContent=state?.totalReplies?`${state.completedReplies||0}/${state.totalReplies} selected replies completed · ${state.loadedReplies??'?'} loaded`:'';
   for(const id of [...fields,'presetBtn']) $(id).disabled=active;
-  $('cancelBtn').disabled = !['Preparing','Capturing','Saving'].includes(state?.phase);
+  $('cancelBtn').disabled = !['Preparing','Capturing','Saving','Paused'].includes(state?.phase);
 }
 $('settings').addEventListener('submit',async event => {
   event.preventDefault();

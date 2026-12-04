@@ -46,6 +46,22 @@ globalThis.notesRender = (() => {
       el.style.setProperty('max-width','100%','important');
       el.style.setProperty('height','auto','important');
     });
+    // Reflow prose and shrink flex/grid children whose intrinsic minimum
+    // width was inherited from the original conversation layout.
+    clone.querySelectorAll('div,section,article,main,p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,figure,table').forEach(el=>{
+      if(el.closest('.katex,math,svg')) return;
+      el.style.setProperty('min-width','0','important');
+      el.style.setProperty('max-width','100%','important');
+      el.style.setProperty('box-sizing','border-box','important');
+    });
+    clone.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,td,th,a').forEach(el=>{
+      if(el.closest('.katex,math,svg,pre')) return;
+      el.style.setProperty('overflow-wrap','anywhere','important');
+    });
+    clone.querySelectorAll('table').forEach(el=>{
+      el.style.setProperty('width','100%','important');
+      el.style.setProperty('table-layout','fixed','important');
+    });
     return {clone,background:backgroundOf(source)};
   }
   async function waitForAssets(root,timeout=10000) {
@@ -63,12 +79,13 @@ globalThis.notesRender = (() => {
   }
   function assertNoOverflow(root) {
     const bounds=root.getBoundingClientRect();
-    if(root.scrollWidth>root.clientWidth+2) throw new Error('Content is wider than capture width; increase Width');
+    const rootOverflow=root.scrollWidth>root.clientWidth+2;
     for(const node of root.querySelectorAll('p,pre,table,.katex-display,img,canvas,figure,svg,div')) {
       const rect=node.getBoundingClientRect();
       if(!rect.width || !rect.height) continue;
-      if(rect.left<bounds.left-2 || rect.right>bounds.right+2 || (node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(getComputedStyle(node).overflowX))) throw new Error('Horizontal content overflow; increase Width');
+      if(rect.left<bounds.left-2 || rect.right>bounds.right+2 || (node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(getComputedStyle(node).overflowX))) throw new Error(`Horizontal overflow in ${node.matches('.katex-display')?'equation':node.localName} (${Math.ceil(Math.max(rect.width,node.scrollWidth))}px; capture ${root.clientWidth}px). Increase Width or shorten this element.`);
     }
+    if(rootOverflow) throw new Error(`Content requires ${root.scrollWidth}px; capture width is ${root.clientWidth}px. Increase Width.`);
   }
   return {cloneReply,waitForAssets,assertNoOverflow};
 })();

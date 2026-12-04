@@ -50,5 +50,13 @@ with sync_playwright() as pw:
         }''')
         assert result == {'direction':'rtl','align':'right','mathDirection':'ltr','textColor':'rgb(200, 220, 240)','background':'rgb(32, 32, 32)','canvasPixel':[255,0,0,255],'codeWrap':'pre-wrap','overflowRejected':True,'brokenImageRejected':True}, result
         print('Chrome synthetic rendering fixture passed:', result)
+        page.set_content('''<article id="source" style="width:1400px"><div style="display:flex"><div style="min-width:1200px"><p>'''+('long_identifier_'*100)+'''</p><table><tr><td>'''+('long_cell_'*100)+'''</td><td>Other cell</td></tr></table></div></div></article>''')
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        page.evaluate('''() => {const {clone}=notesRender.cloneReply(document.querySelector('#source')); clone.style.width='600px';document.body.append(clone);notesRender.assertNoOverflow(clone);}''')
+        print('Wide prose, flex and table reflow passed')
+        page.goto((ROOT / 'popup.html').as_uri())
+        validity=page.evaluate('''() => {const field=document.querySelector('#folder');return ['ML_Notes','ML-Notes','bad/name','bad name'].map(value=>{field.value=value;return field.checkValidity();});}''')
+        assert validity == [True,True,False,False], validity
+        print('Chrome HTML folder pattern validation passed')
     finally:
         browser.close()

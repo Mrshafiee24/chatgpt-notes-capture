@@ -1,8 +1,15 @@
 "use strict";
+// Only register privileged handlers in the extension service worker.
+if (globalThis.chrome?.runtime?.onMessage && globalThis.chrome?.runtime?.id && typeof importScripts === "function") {
 importScripts("output.js");
 
 const STATUS_KEY = "captureStatus";
-const ACTIVE = new Set(["Preparing", "Capturing", "Saving", "Cancelling"]);
+const ACTIVE = new Set(["Preparing", "Capturing", "Saving", "Paused", "Cancelling"]);
+// In-memory epoch invalidates a screenshot even if the user switches away
+// and back before captureVisibleTab resolves.
+let visibilityEpoch = 0;
+chrome.tabs.onActivated?.addListener(()=>{visibilityEpoch++;});
+chrome.windows.onFocusChanged?.addListener(()=>{visibilityEpoch++;});
 const allowed = url => /^https:\/\/chatgpt\.com\//i.test(url || "");
 const errorText = error => String(error.message || error);
 let queue = Promise.resolve();
@@ -31,10 +38,26 @@ async function getJob(message, sender, allowCancel = false) {
   if (state.phase === "Cancelling" && !allowCancel) throw new Error("Cancelled");
   return state;
 }
-async function assertVisible(state) {
+async function isVisible(state) {
   const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
   const win = await chrome.windows.get(state.windowId);
-  if (!win.focused || tab?.id !== state.tabId || tab.windowId !== state.windowId || tab.url !== state.url) throw new Error("Keep the original ChatGPT tab visible and focused");
+  return !!(win.focused && tab?.id === state.tabId && tab.windowId === state.windowId && tab.url === state.url);
+}
+async function markPaused(state) {
+  await updateJob(state.jobId,s=>{
+    if(s.phase === "Cancelling") throw new Error("Cancelled");
+    if(s.phase === "Paused") return null;
+    return {...s,phase:"Paused",message:"Paused — return to the original ChatGPT tab to resume"};
+  });
+  return {paused:true};
+}
+async function checkReady(state) {
+  if(!await isVisible(state)) return markPaused(state);
+  await updateJob(state.jobId,s=>{
+    if(s.phase === "Cancelling") throw new Error("Cancelled");
+    return s.phase === "Paused"?{...s,phase:"Capturing",message:"Resuming capture"}:null;
+  });
+  return {ready:true};
 }
 async function terminate(id, phase, message) {
   return updateJob(id, state => ({...state, phase: state.phase === "Cancelling" ? "Cancelled" : phase, message}));
@@ -142,11 +165,22 @@ async function handle(message, sender) {
   }
   const state = await getJob(message,sender,message.type === "JOB_FINISHED");
   switch (message.type) {
+    case "WAIT_VISIBLE": {
+      if(message.hidden === true) return markPaused(state);
+      return checkReady(state);
+    }
     case "CAPTURE_SCREEN": {
-      await assertVisible(state);
-      const dataUrl = await chrome.tabs.captureVisibleTab(state.windowId,{format:"png"});
-      await assertVisible(state);
+      const epoch=visibilityEpoch;
+      if(!await isVisible(state) || epoch!==visibilityEpoch) return markPaused(state);
+      let dataUrl;
+      try {dataUrl=await chrome.tabs.captureVisibleTab(state.windowId,{format:"png"});}
+      catch(error) {
+        if(epoch!==visibilityEpoch || !await isVisible(state)) return markPaused(state);
+        throw error;
+      }
+      if(!await isVisible(state) || epoch!==visibilityEpoch) return markPaused(state);
       await getJob(message,sender);
+      if(epoch!==visibilityEpoch) return markPaused(state);
       return {dataUrl};
     }
     case "SAVE_PNG": {
@@ -211,3 +245,4 @@ chrome.tabs.onRemoved.addListener(tabId=>{void invalidateTab(tabId,"Capture tab 
 chrome.tabs.onUpdated.addListener((tabId,change)=>{if(change.status === "loading" || change.url) void invalidateTab(tabId,"Capture tab navigated or reloaded");});
 chrome.runtime.onStartup.addListener(()=>{void transaction(async()=>{const s=await readStatus();if(ACTIVE.has(s.phase)) await writeStatus({...s,phase:"Failed",message:"Chrome restarted during capture"});});});
 chrome.runtime.onInstalled.addListener(()=>{void transaction(async()=>{const s=await readStatus();if(ACTIVE.has(s.phase)) await writeStatus({...s,phase:"Failed",message:"Extension updated during capture"});});});
+}

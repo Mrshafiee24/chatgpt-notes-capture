@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Release status:** 1.6.1. The user reported successful practical acceptance of RC1. Automated Node tests and synthetic Chrome fixtures passed locally. Acceptance is limited to the tested workflow; no exhaustive live-browser compatibility matrix has been established.
+**Release status:** 1.6.2. Adds automatic pause/resume and rendering fixes. The 1.6.1 workflow received user-reported practical acceptance; 1.6.2 has automated regression coverage but its new pause/resume behavior still needs live acceptance.
 
 ## Install for development
 
@@ -12,7 +12,7 @@ A local-first Chrome extension for capturing rendered ChatGPT academic notes as 
 4. Open an existing ChatGPT conversation, wait for the response to finish, and open the extension popup.
 5. Select capture scope, segmentation, dimensions, padding and session name. The Academic Notes preset uses 1100 × 1350 px, 24 px padding and H2 section boundaries.
 6. Optionally select Choose save folder, grant write permission in the extension's folder page, and return to the conversation. Otherwise use Chrome downloads.
-7. Optionally enable Review measured pages first. Select pages in the review dialog and confirm. Keep the ChatGPT tab visible throughout capture.
+7. Optionally enable Review measured pages first. Select pages in the review dialog and confirm. Capture pauses when the original tab is not visible or focused and resumes when you return, provided the document and viewport remain unchanged.
 
 Requires Chrome 106 or newer for the core capture API. Folder selection also depends on File System Access API availability and permission. Each run creates a session subfolder in the chosen directory or `ChatGPT_Notes/<label>_<timestamp>_<random-id>/` under Chrome downloads. Selected PNGs are numbered from `1.png` without gaps. Export capture manifest is optional.
 

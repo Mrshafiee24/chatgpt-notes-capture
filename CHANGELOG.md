@@ -4,6 +4,14 @@
 
 - No changes planned for this release.
 
+## 1.6.2 — Capture reliability and reflow
+
+- Pause capture when the original tab or window loses visibility or focus; resume on return without resetting saved numbering.
+- Discard in-flight screenshots when a tab activation or window-focus transition is detected; support cancellation while paused.
+- Reflow wide prose, flex/grid containers and tables; retain explicit overflow errors for content that cannot fit.
+- Fix HTML session-name pattern escaping and guard background script registration outside the extension runtime.
+- Add regression tests for pause/resume, rapid focus transitions, wide content and Chrome form validation. Live acceptance of the new behavior remains pending.
+
 ## 1.6.1 — Academic capture and output management
 
 - Support the observed modern ChatGPT assistant-response and response-body attributes alongside legacy selectors.

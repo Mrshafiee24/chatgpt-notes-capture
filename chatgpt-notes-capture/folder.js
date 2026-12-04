@@ -6,7 +6,7 @@ let destination=null;
 const show=(title,detail)=>{$('folderState').textContent=title;$('folderMessage').textContent=detail;};
 async function ensureIdle() {
   const {captureStatus}=await chrome.storage.local.get('captureStatus');
-  if(['Preparing','Capturing','Saving','Cancelling'].includes(captureStatus?.phase)) throw new Error('Finish the active capture before changing its destination.');
+  if(['Preparing','Capturing','Saving','Paused','Cancelling'].includes(captureStatus?.phase)) throw new Error('Finish the active capture before changing its destination.');
 }
 async function refreshFolder() {
   destination=(await chrome.storage.local.get(destinationKey))[destinationKey]||null;

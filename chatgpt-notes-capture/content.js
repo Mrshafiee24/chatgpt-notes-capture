@@ -72,10 +72,18 @@
     const dpr = window.devicePixelRatio;
     const assertViewport = () => {
       if (cancelled) throw new Error('Cancelled');
-      if (document.visibilityState !== 'visible' || window.innerWidth !== viewportW || window.innerHeight !== viewportH || window.devicePixelRatio !== dpr) throw new Error('Viewport or zoom changed during capture');
+      if (window.innerWidth !== viewportW || window.innerHeight !== viewportH || window.devicePixelRatio !== dpr) throw new Error('Viewport or zoom changed during capture');
       if (!source.isConnected) throw new Error('Source reply is no longer loaded');
       verifySource();
     };
+    async function waitVisible() {
+      for (;;) {
+        assertViewport();
+        const status=await rpc('WAIT_VISIBLE',{hidden:document.visibilityState!=='visible'});
+        if(status.ready && document.visibilityState==='visible') return;
+        await sleep(500);
+      }
+    }
     if (settings.width > viewportW) throw new Error(`Chrome viewport is ${viewportW}px wide; increase window width to at least ${settings.width}px`);
     if (viewportH < 300) throw new Error('Chrome viewport is too short (minimum 300px)');
     const padding=settings.padding??24;
@@ -98,12 +106,18 @@
       async function getTile(y) {
         if (tile?.y === y) return tile;
         tile = null;
-        assertViewport();
-        content.style.transform = `translateY(-${y}px)`;
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        await sleep(650); // captureVisibleTab is rate limited by Chrome.
-        assertViewport();
-        const screenshot = await rpc('CAPTURE_SCREEN');
+        let screenshot;
+        for (;;) {
+          await waitVisible();
+          content.style.transform = `translateY(-${y}px)`;
+          // Hidden tabs suspend animation frames; bound the paint wait so the
+          // visibility handshake can publish Paused instead of hanging.
+          await Promise.race([new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))),sleep(300)]);
+          await sleep(650); // captureVisibleTab is rate limited by Chrome.
+          await waitVisible();
+          screenshot=await rpc('CAPTURE_SCREEN');
+          if(!screenshot.paused) break;
+        }
         const image = await decode(screenshot.dataUrl);
         assertViewport();
         const thisScale = image.width / viewportW;
@@ -115,7 +129,7 @@
       }
       const results = [];
       for (const plan of plans) {
-        assertViewport();
+        await waitVisible();
         const canvas = document.createElement('canvas');
         canvas.width = settings.width;
         canvas.height = plan.end - plan.start + 2*padding;
@@ -133,7 +147,7 @@
           const sh = Math.round((part.sourceY + part.height) * scale) - sy;
           ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY+padding,settings.width,part.height);
         }
-        assertViewport();
+        await waitVisible();
         const png = canvas.toDataURL('image/png');
         const pageHeight = canvas.height;
         canvas.width = canvas.height = 0;

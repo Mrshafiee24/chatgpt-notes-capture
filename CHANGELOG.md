@@ -4,6 +4,13 @@
 
 - Establish repository boundaries, development documentation and continuous integration.
 
+## 1.5.0 — Conversation coverage (experimental)
+
+- Add a dedicated conversation module with ordered assistant discovery, message-ID deduplication and explicit loaded-message scope.
+- Wait for recognized generation indicators to disappear and selected content to remain stable before capturing.
+- Reject missing or ambiguous selected content and detect mutations, detached replies and scope changes during capture.
+- Add synthetic Chrome conversation tests covering selection, stability, cancellation and failure cases. Live ChatGPT selectors and full conversation coverage remain unverified.
+
 ## 1.4.0 — Rendering fidelity (experimental)
 
 - Add a dedicated rendering module to preserve computed typography, direction, text color and theme background.

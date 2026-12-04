@@ -1,6 +1,6 @@
 # Roadmap
 
-Versions 1.1.0 through 1.4.0 cover the repository baseline and M1–M3 implementation. M3 has a passing synthetic Chrome fixture; live ChatGPT acceptance is pending. All builds remain experimental until release validation. Future changes use semantic versioning; release readiness is tracked separately.
+Versions 1.1.0 through 1.5.0 cover the repository baseline and M1–M4 implementation. M3 and M4 have passing synthetic Chrome fixtures; live ChatGPT acceptance is pending. All builds remain experimental until release validation. Future changes use semantic versioning; release readiness is tracked separately.
 
 | Milestone | Scope | Acceptance gate |
 | --- | --- | --- |

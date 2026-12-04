@@ -12,11 +12,6 @@
     if (!result || result.error) throw new Error(result?.error || 'Capture worker did not respond');
     return result;
   }
-  function getMessages() {
-    return [...document.querySelectorAll('[data-message-author-role="assistant"]')]
-      .filter(el => el.getBoundingClientRect().width > 0 && el.querySelector('.markdown, [class*="prose"]'));
-  }
-  function relevantContent(el) { return el.querySelector('.markdown, [class*="prose"]') || el; }
   function layoutBoundaries(content) {
     const root = content.getBoundingClientRect();
     const boundaries = [Math.ceil(root.height)];
@@ -64,7 +59,7 @@
     await image.decode();
     return image;
   }
-  async function captureReply(source, settings, sequence, setProgress) {
+  async function captureReply(source, settings, sequence, setProgress, verifySource) {
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
     const dpr = window.devicePixelRatio;
@@ -72,6 +67,7 @@
       if (cancelled) throw new Error('Cancelled');
       if (document.visibilityState !== 'visible' || window.innerWidth !== viewportW || window.innerHeight !== viewportH || window.devicePixelRatio !== dpr) throw new Error('Viewport or zoom changed during capture');
       if (!source.isConnected) throw new Error('Source reply is no longer loaded');
+      verifySource();
     };
     if (settings.width > viewportW) throw new Error(`Chrome viewport is ${viewportW}px wide; increase window width to at least ${settings.width}px`);
     if (viewportH < 300) throw new Error('Chrome viewport is too short (minimum 300px)');
@@ -123,6 +119,7 @@
           const sh = Math.round((part.sourceY + part.height) * scale) - sy;
           ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY,settings.width,part.height);
         }
+        assertViewport();
         const png = canvas.toDataURL('image/png');
         const pageHeight = canvas.height;
         canvas.width = canvas.height = 0;
@@ -135,21 +132,22 @@
     } finally {overlay.remove();}
   }
   async function run(settings) {
-    const sourceMessages = getMessages();
-    if (!sourceMessages.length) throw new Error('No loaded assistant replies found. Open a conversation and scroll to load older messages if capturing all.');
-    const selected = settings.scope === 'all' ? sourceMessages : [sourceMessages.at(-1)];
+    const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');});
+    const verify = () => notesConversation.assertUnchanged(selected,settings.scope);
     let number = settings.startNumber;
     let forcedSplits = 0;
-    await rpc('SET_STATUS', {status: {phase:'Capturing', count:0, totalReplies:selected.length, message:'Capturing visible replies'}});
+    await rpc('SET_STATUS', {status: {phase:'Capturing', count:0, totalReplies:selected.length, message:`Capturing ${selected.length} of ${loaded} loaded replies; full conversation coverage unknown`}});
     for (let i=0; i<selected.length; i++) {
       if (cancelled) throw new Error('Cancelled');
-      const result = await captureReply(relevantContent(selected[i]), settings, number, async (count, forced) => {
+      verify();
+      const result = await captureReply(selected[i].content, settings, number, async (count, forced) => {
         if (forced) forcedSplits++;
         await rpc('SET_STATUS', {status:{phase:'Saving', count, message:`Saved ${count} image(s); reply ${i+1}/${selected.length}`}});
-      });
+      },verify);
       number = result.sequence;
     }
-    return {count:number-settings.startNumber, forcedSplits, replies:selected.length};
+    verify();
+    return {count:number-settings.startNumber, forcedSplits, replies:selected.length,loaded};
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'CANCEL_CAPTURE') {if (running && message.jobId === jobId) {cancelled = true;sendResponse({ok:true});} else sendResponse({error:'No matching job'});return;}
@@ -163,7 +161,7 @@
     running = true;cancelled = false;jobId = message.jobId;
     sendResponse({ok:true});
     run(settings).then(async result => {
-      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies} replies; ${result.count} PNGs; ${result.forcedSplits} forced splits`}});
+      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies}/${result.loaded} loaded replies; ${result.count} PNGs; ${result.forcedSplits} forced splits. Full conversation coverage unknown.`}});
     }).catch(async error => {
       await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Failed',message:String(error.message || error)}}).catch(()=>{});
     }).finally(() => {running=false;jobId=null;});

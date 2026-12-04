@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Development status:** experimental build (1.4.0). Static checks, segmentation tests, mocked Chrome job lifecycle tests, and a synthetic rendering fixture in installed Google Chrome pass. Live ChatGPT acceptance testing remains pending.
+**Development status:** experimental build (1.5.0). Static checks, segmentation tests, mocked Chrome job lifecycle tests, and synthetic rendering and conversation fixtures in installed Google Chrome pass. Live ChatGPT acceptance testing remains pending.
 
 ## Install for development
 
@@ -24,8 +24,10 @@ Requires Chrome 106 or newer. Output is stored under Chrome's configured downloa
 | `content.js` | Assistant DOM selection, capture overlay and image assembly |
 | `segment.js` | Pure content segmentation planner |
 | `render.js` | Clone presentation, asset readiness and overflow validation |
+| `conversation.js` | Discover loaded replies, select scope, and check content stability |
 | `tests/*.test.js` | Planner and mocked Chrome lifecycle tests |
 | `tests/render_fixture.py` | Synthetic Chrome rendering regression fixture |
+| `tests/conversation_fixture.py` | Synthetic Chrome conversation regression fixture |
 
 All paths in the table are relative to `chatgpt-notes-capture/`. That directory is the canonical source; extracted release copies are not development sources.
 
@@ -42,9 +44,11 @@ GitHub Actions runs syntax, manifest asset and unit-test checks on pushes and pu
 
 Optional local rendering test (requires Python, Playwright and installed Google Chrome; no browser download or login): `python chatgpt-notes-capture/tests/render_fixture.py`.
 
+Optional local conversation test (same prerequisites): `python chatgpt-notes-capture/tests/conversation_fixture.py`.
+
 ## Limitations
 
-- All mode captures only assistant replies present in the DOM. Full conversation coverage is unverified.
+- All mode captures only discoverable, rendered assistant replies present in the DOM. The extension reports selected and loaded reply counts; full conversation coverage is unknown. Recognized streaming indicators, unstable content, missing or ambiguous selected content, and scope changes can prevent or abort capture. No server-side message inventory is queried.
 - The capture overlay preserves computed text direction, typography and theme colors and copies canvas pixels. Synthetic Chrome checks pass; actual ChatGPT KaTeX, complex widgets and visual screenshot fidelity remain unverified. Wide content or failed images cause an explicit error rather than intentional clipping.
 - Chrome's visible-tab capture requires the target tab to remain active. The requested width cannot exceed the viewport width.
 - The planner protects paragraph, equation, table, code, figure and list-item boundaries, and tries to keep headings with following content. Oversized protected groups may still require an explicit forced split. Replies above 250,000 CSS pixels fail explicitly. Screenshots are assembled incrementally using one cached viewport tile and one output canvas rather than retaining all viewport images.

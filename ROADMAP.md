@@ -1,6 +1,6 @@
 # Roadmap
 
-The initial manifest version (1.1.0) was retained for the repository baseline. Version 1.2.0 implements M1; version 1.3.0 implements the M2 segmentation and incremental assembly changes. Both remain experimental until live-browser acceptance. Future changes use semantic versioning; release readiness is tracked separately.
+Versions 1.1.0 through 1.4.0 cover the repository baseline and M1–M3 implementation. M3 has a passing synthetic Chrome fixture; live ChatGPT acceptance is pending. All builds remain experimental until release validation. Future changes use semantic versioning; release readiness is tracked separately.
 
 | Milestone | Scope | Acceptance gate |
 | --- | --- | --- |

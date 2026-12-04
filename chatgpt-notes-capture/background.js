@@ -71,7 +71,7 @@ async function start(settings) {
     await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:settings.startNumber, session:settings.session, message:"Starting capture"});
   });
   try {
-    const [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:["segment.js","content.js"]});
+    const [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:["segment.js","render.js","content.js"]});
     if (!injection?.documentId) throw new Error("Unable to identify capture document");
     await updateJob(jobId, state => {
       if (state.phase === "Cancelling") throw new Error("Cancelled");

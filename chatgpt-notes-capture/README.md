@@ -1,4 +1,4 @@
-# ChatGPT Notes Capture v1.3.0
+# ChatGPT Notes Capture v1.4.0
 
 Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots of rendered assistant replies on the **currently open** `chatgpt.com` tab. Does not launch another browser, request credentials, or upload content to a third party.
 
@@ -16,17 +16,19 @@ Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots 
 - `background.js` validates the active trusted tab, injects scripts, makes visible-tab screenshots, and requests downloads.
 - `content.js` selects assistant DOM nodes, clones rendered content inside a temporary screen overlay, splits near block boundaries and assembles viewport screenshots into PNGs.
 - `segment.js` provides a pure segmentation function; `tests/segment.test.js` tests it.
+- `render.js` preserves computed direction, typography, colors and canvas pixels, waits for visible assets and rejects horizontal overflow.
 
 ## Known limitations and acceptance status
 
 - Capture uses the DOM **currently loaded** in ChatGPT. Virtualized or unloaded older messages are **not guaranteed**. In All mode the status shows the loaded reply count, not the conversation's server-side total.
-- Only currently rendered messages are supported. Images and custom canvases, cross-origin embedded objects, CSS-dependent elements, and collapsed content may not reproduce perfectly in the clone. The browser's fonts and styles still apply. Some interactive controls are removed from the clone.
+- Only currently rendered messages are supported. Selected image sources and canvas pixels are copied; unsupported visible iframes, broken images and horizontal overflow cause explicit failures. CSS-dependent widgets and collapsed content may not reproduce perfectly. Some interactive controls are removed and long code wraps.
 - Protected intervals keep paragraphs, equations, tables, code, figures and list items intact when a suitable boundary exists. Headings are grouped with following content. Oversized groups may require forced cuts; status reports the forced split count.
 - Incremental assembly retains one cached screenshot tile and one output canvas rather than all tiles. Individual replies exceeding 250,000 CSS pixels are rejected. This is a safety guard, not a measured browser capacity. If capture fails, previously completed downloads remain on disk.
 - Image output resolution is the user-requested **CSS pixel** width; source screenshot pixels are resampled. Keep normal Chrome zoom for reproducibility. Width above the current CSS viewport is rejected.
 - Downloads are counted only after Chrome reports completion; interruption or a 120-second timeout causes failure. Actual PNG content and live-browser behavior still need verification.
 - Chrome requires its tab to be foregrounded for `captureVisibleTab`. Avoid changing windows/tabs, resizing, zooming, or scrolling while capturing.
 - Requires Chrome 106 or newer. JavaScript checks and mocked lifecycle tests can run via `node --check` (per file) and `node --test tests/background.test.js tests/segment.test.js`. A real Chrome end-to-end RTL/KaTeX/large-conversation test is required before marking the extension verified.
+- The synthetic rendering fixture passed in installed Google Chrome. Run `python tests/render_fixture.py` with Playwright installed. Its formula-like text is not actual KaTeX, and it does not exercise the extension screenshot or download APIs.
 
 ## Privacy and permissions
 

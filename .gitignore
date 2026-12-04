@@ -15,6 +15,7 @@
 !/chatgpt-notes-capture/background.js
 !/chatgpt-notes-capture/content.js
 !/chatgpt-notes-capture/segment.js
+!/chatgpt-notes-capture/render.js
 !/chatgpt-notes-capture/popup.html
 !/chatgpt-notes-capture/popup.js
 !/chatgpt-notes-capture/styles.css
@@ -22,3 +23,4 @@
 !/chatgpt-notes-capture/tests/
 /chatgpt-notes-capture/tests/*
 !/chatgpt-notes-capture/tests/*.test.js
+!/chatgpt-notes-capture/tests/render_fixture.py

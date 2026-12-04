@@ -43,27 +43,20 @@
     }
     return {boundaries,protectedRanges};
   }
-  async function waitForAssets(root) {
-    await Promise.all([...root.querySelectorAll('img')].map(img => {
-      if (img.complete) return Promise.resolve();
-      return Promise.race([new Promise(resolve => {img.addEventListener('load', resolve, {once:true}); img.addEventListener('error', resolve, {once:true});}), sleep(5000)]);
-    }));
-    if (document.fonts?.ready) await document.fonts.ready;
-    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  }
   function setupOverlay(source, width, viewportHeight) {
+    const {clone:content,background} = notesRender.cloneReply(source);
     const overlay = document.createElement('div');
     overlay.id = 'notes-capture-overlay';
     overlay.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;background:white!important;overflow:hidden!important;pointer-events:auto!important;';
     const frame = document.createElement('div');
     frame.style.cssText = `position:absolute!important;left:0!important;top:0!important;width:${width}px!important;height:${viewportHeight}px!important;overflow:hidden!important;background:white!important;`;
-    const content = source.cloneNode(true);
+    overlay.style.setProperty('background',background,'important');
+    frame.style.setProperty('background',background,'important');
     content.style.cssText += `;box-sizing:border-box!important;width:${width}px!important;max-width:none!important;margin:0!important;padding:12px 24px!important;overflow:visible!important;position:relative!important;`;
-    content.querySelectorAll('button,[contenteditable],textarea,input,video,audio').forEach(el => {if (el.matches('button,[contenteditable],textarea,input')) el.remove();});
     frame.append(content);
     overlay.append(frame);
     document.documentElement.append(overlay);
-    return {overlay, frame, content};
+    return {overlay, frame, content, background};
   }
   async function decode(dataUrl) {
     const image = new Image();
@@ -82,9 +75,10 @@
     };
     if (settings.width > viewportW) throw new Error(`Chrome viewport is ${viewportW}px wide; increase window width to at least ${settings.width}px`);
     if (viewportH < 300) throw new Error('Chrome viewport is too short (minimum 300px)');
-    const {overlay, content} = setupOverlay(source, settings.width, viewportH);
+    const {overlay, content, background} = setupOverlay(source, settings.width, viewportH);
     try {
-      await waitForAssets(content);
+      await notesRender.waitForAssets(content);
+      notesRender.assertNoOverflow(content);
       const height = Math.ceil(content.getBoundingClientRect().height);
       if (height <= 0 || height > 250000) throw new Error('Reply height is invalid or exceeds the 250,000 CSS-pixel safety limit');
       const layout = layoutBoundaries(content);
@@ -118,7 +112,7 @@
         canvas.height = plan.end - plan.start;
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Cannot create canvas context');
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = background;
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Capturing image ${sequence}`}});
         for (let y = Math.floor(plan.start / viewportH) * viewportH; y < plan.end; y += viewportH) {

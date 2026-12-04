@@ -4,6 +4,13 @@
 
 - Establish repository boundaries, development documentation and continuous integration.
 
+## 1.4.0 — Rendering fidelity (experimental)
+
+- Add a dedicated rendering module to preserve computed typography, direction, text color and theme background.
+- Preserve canvas pixels and selected image sources, wrap long code and detect horizontal overflow.
+- Fail explicitly when visible images cannot decode or rendering assets time out.
+- Add an installed-Chrome synthetic fixture for Persian RTL, LTR formula-like text, dark background, canvas pixels, overflow and broken images. Actual ChatGPT KaTeX and end-to-end screenshot validation remain pending.
+
 ## 1.3.0 — Intelligent segmentation (experimental)
 
 - Protect structural content intervals and heading groups from avoidable cuts.

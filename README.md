@@ -62,3 +62,13 @@ Optional local conversation test (same prerequisites): `python chatgpt-notes-cap
 The extension operates locally and does not request credentials or intentionally transmit captured content to a third-party server. Never commit browser profiles, conversation screenshots, or local session data. The repository uses an explicit allowlist to keep these files out of version control.
 
 See [extension documentation](chatgpt-notes-capture/README.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md) and [contributing guidelines](CONTRIBUTING.md).
+
+## License
+
+Copyright (c) 2026 Rasool Shafiei. All rights reserved.
+
+ChatGPT Notes Capture is **source-available, not open-source**. You may download, install, and use the unmodified software for personal, educational, non-commercial purposes. **Prior explicit written permission is required to modify the source code (even privately), redistribute the software, or use it commercially.**
+
+See [LICENSE](LICENSE) for the full terms and [CONTRIBUTING.md](CONTRIBUTING.md) to request authorization.
+
+Earlier versions released under the MIT License remain subject to the MIT terms applicable to those copies; the new license does not revoke previously granted permissions.

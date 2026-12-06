@@ -23,3 +23,7 @@ jobs:
           node -e 'const fs=require("node:fs"); const p="chatgpt-notes-capture/"; const m=JSON.parse(fs.readFileSync(p+"manifest.json","utf8")); if(m.manifest_version!==3) throw Error("Expected MV3"); for(const f of [m.background.service_worker,m.action.default_popup,"content.js","segment.js","render.js","conversation.js","popup.js","styles.css","output.js","folder.html","folder.js"]) if(!fs.existsSync(p+f)) throw Error("Missing asset: "+f);'
       - name: Unit tests
         run: node --test chatgpt-notes-capture/tests/*.test.js
+      - name: Validate release package
+        run: |
+          python scripts/package_release.py
+          python scripts/package_release.py --check

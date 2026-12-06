@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Release status:** 1.6.2. Adds automatic pause/resume and rendering fixes. The 1.6.1 workflow received user-reported practical acceptance; 1.6.2 has automated regression coverage but its new pause/resume behavior still needs live acceptance.
+**Release status:** 1.6.3. Repository organization and repeatable packaging; the capture implementation is unchanged since 1.6.2. The 1.6.1 workflow received user-reported practical acceptance; the 1.6.2 pause/resume behavior still needs live acceptance.
 
 ## Install for development
 
@@ -62,6 +62,16 @@ Optional local conversation test (same prerequisites): `python chatgpt-notes-cap
 The extension operates locally and does not request credentials or intentionally transmit captured content to a third-party server. Never commit browser profiles, conversation screenshots, or local session data. The repository uses an explicit allowlist to keep these files out of version control.
 
 See [extension documentation](chatgpt-notes-capture/README.md), [roadmap](ROADMAP.md), [changelog](CHANGELOG.md) and [contributing guidelines](CONTRIBUTING.md).
+
+## Project layout and release builds
+
+- `chatgpt-notes-capture/`: installable extension source. Keep its runtime assets together for Chrome's Load unpacked feature.
+- `chatgpt-notes-capture/tests/`: JavaScript unit and Python browser fixture tests.
+- `scripts/package_release.py`: dependency-free ZIP builder and archive verifier; reads only the explicit runtime file allowlist.
+- `docs/RELEASING.md`: versioning, validation, packaging and publication instructions.
+- `.github/workflows/`: continuous integration and tagged GitHub Release automation.
+
+Run `python scripts/package_release.py` to generate and verify `dist/ChatGPT_Notes_Capture_v<version>.zip` with the current license included. The `dist/` folder and personal browser profiles are ignored; neither can enter the archive. See [release guide](docs/RELEASING.md).
 
 ## License
 

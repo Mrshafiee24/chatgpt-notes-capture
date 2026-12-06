@@ -2,7 +2,14 @@
 
 ## Unreleased
 
-- No changes planned for this release.
+- No changes yet.
+
+## 1.6.3 — Repository organization and release packaging
+
+- Add a deterministic, allowlisted extension ZIP builder with archive-content verification.
+- Document the source tree, local validation, versioning and release process.
+- Add release automation and validate the generated ZIP in CI.
+- No functional capture changes; live acceptance for the 1.6.2 pause/resume behavior remains pending.
 
 ## 1.6.2 — Capture reliability and reflow
 

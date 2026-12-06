@@ -1,4 +1,4 @@
-# ChatGPT Notes Capture v1.6.2
+# ChatGPT Notes Capture v1.6.3
 
 Manifest V3 Chrome extension for taking locally saved, numbered PNG screenshots of rendered assistant replies on the **currently open** `chatgpt.com` tab. Does not launch another browser, request credentials, or upload content to a third party.
 

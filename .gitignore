@@ -6,9 +6,16 @@
 !/CONTRIBUTING.md
 !/ROADMAP.md
 !/LICENSE
+!/scripts/
+/scripts/*
+!/scripts/package_release.py
+!/docs/
+/docs/*
+!/docs/RELEASING.md
 !/.github/
 !/.github/workflows/
 !/.github/workflows/ci.yml
+!/.github/workflows/release.yml
 !/chatgpt-notes-capture/
 /chatgpt-notes-capture/*
 !/chatgpt-notes-capture/manifest.json

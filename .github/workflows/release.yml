@@ -1,0 +1,45 @@
+name: Publish tagged extension
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Validate tag and manifest
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          python - <<'PY'
+          import json, os
+          version = json.load(open('chatgpt-notes-capture/manifest.json', encoding='utf-8'))['version']
+          assert os.environ['RELEASE_TAG'] == 'v' + version, 'Tag/manifest version mismatch'
+          PY
+      - name: Syntax checks
+        run: |
+          for file in chatgpt-notes-capture/*.js; do node --check "$file" || exit 1; done
+      - name: Unit tests
+        run: node --test chatgpt-notes-capture/tests/*.test.js
+      - name: Build and verify ZIP
+        run: |
+          python scripts/package_release.py
+          python scripts/package_release.py --check
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$RELEASE_TAG" dist/*.zip --verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG" --notes "Repository organization, deterministic packaging and release automation. Capture behavior is unchanged from v1.6.2. The new pause/resume behavior still requires live acceptance. Source-available license applies; see LICENSE."

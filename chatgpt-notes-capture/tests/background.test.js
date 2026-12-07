@@ -97,6 +97,19 @@ test('destination selection is atomic with capture start and rejects stale IDs',
   assert.equal(f.status().settings.destination,'chosen-folder');
   assert.match((await f.call({type:'CHOOSE_FOLDER'})).error,/Stale or unauthorized|Unsupported message type/);
 });
+test('trusted standalone popup controls work without granting privileges to content scripts',async()=>{
+  const f=fixture();
+  const popupUrl='chrome-extension://ext/popup.html';
+  const popupSender={id:'ext',url:popupUrl,frameId:0,tab:{id:22,url:popupUrl}};
+  assert.equal((await f.call({type:'GET_STATUS'},popupSender)).state?.phase,undefined);
+  assert.equal((await f.call({type:'SET_DESTINATION',expectedId:null,destination:null},popupSender)).ok,true);
+  const pageSender={id:'ext',url:'https://chatgpt.com/c/test',frameId:0,tab:{id:1,url:'https://chatgpt.com/c/test'}};
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:null,destination:null},pageSender)).error,/Untrusted control request/);
+  const forgedSender={...popupSender,tab:{id:22,url:'https://chatgpt.com/c/test'}};
+  assert.match((await f.call({type:'GET_STATUS'},forgedSender)).error,/Untrusted control request/);
+  const unrelatedExtensionPage={...popupSender,url:'chrome-extension://ext/converter.html',tab:{id:22,url:'chrome-extension://ext/converter.html'}};
+  assert.match((await f.call({type:'GET_STATUS'},unrelatedExtensionPage)).error,/Untrusted control request/);
+});
 test('destination switching validates identity and does not change a selected folder on errors',async()=>{
   const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const destination={id,name:'Test output'};

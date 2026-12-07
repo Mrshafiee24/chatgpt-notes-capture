@@ -210,9 +210,18 @@ async function setDestination(message) {
     return {ok:true};
   });
 }
+function trustedControlSender(sender) {
+  if(sender.id!==chrome.runtime.id) return false;
+  if(!sender.tab) return true; // Chrome action popup: no tab sender.
+  // An extension popup opened in a standalone browser view has a tab sender.
+  // Trust only its top-level extension-origin document, never a content script
+  // injected into a ChatGPT tab (which has the same extension sender.id).
+  const popupUrl=chrome.runtime.getURL('popup.html');
+  return sender.frameId===0 && sender.url===popupUrl && sender.tab.url===popupUrl;
+}
 async function handle(message, sender) {
   if (["START","SET_DESTINATION","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","SHOW_OUTPUT","OPEN_PDF_BUILDER","SHOW_HISTORY_OUTPUT"].includes(message.type)) {
-    if (sender.tab || sender.id !== chrome.runtime.id) throw new Error("Untrusted control request");
+    if (!trustedControlSender(sender)) throw new Error("Untrusted control request");
     if (message.type === "START") return start(message.settings);
     if (message.type === "SET_DESTINATION") return setDestination(message);
     if (message.type === "GET_STATUS") return {state:await readStatus()};

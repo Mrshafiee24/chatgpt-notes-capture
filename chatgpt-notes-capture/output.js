@@ -80,8 +80,11 @@ globalThis.notesOutput = (() => {
       return {filename:name,fileSize:saved.size};
     } catch(error) {
       if(writer) await writer.abort().catch(()=>{});
-      // Only remove the file created by this invocation, and only if empty.
-      try {if((await file.getFile()).size===0) await dir.removeEntry(name);} catch {}
+      // This call created the file after confirming it did not exist. Remove
+      // failed or mismatched output even if a writer partially committed data:
+      // a nonempty truncated PNG/PDF must not be left as a recoverable page.
+      // Previously completed, unrelated files are never touched.
+      try {await dir.removeEntry(name);} catch {}
       throw error;
     }
   }

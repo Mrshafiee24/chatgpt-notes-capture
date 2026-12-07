@@ -26,6 +26,34 @@ test('direct output rejects traversal and removes empty cancelled file',async()=
   let count=0;await assert.rejects(api.writeFile(dir,'2.png','data:image/png;base64,YWJj',async()=>{if(++count===2)throw Error('Cancelled');}),/Cancelled/);
   assert.equal(files.size,0);
 });
+test('a failed or size-mismatched write removes only its own incomplete output',async()=>{
+  const {dir,files}=fixture();
+  files.set('1.png',new Uint8Array([9,8,7]));
+  const original=dir.getFileHandle;
+  dir.getFileHandle=async(name,options)=>{
+    const handle=await original(name,options);
+    if(name==='2.png') return {
+      ...handle,
+      async createWritable(){return {
+        async write(){files.set(name,new Uint8Array([1]));throw Error('Disk write interrupted');},
+        async abort(){throw Error('Cannot abort after interrupted write');}
+      };}
+    };
+    if(name==='3.png') return {
+      ...handle,
+      async createWritable(){return {
+        async write(){},
+        async close(){files.set(name,new Uint8Array([1]));},
+        async abort(){}
+      };}
+    };
+    return handle;
+  };
+  await assert.rejects(api.writeFile(dir,'2.png','data:image/png;base64,YWJj'),/Disk write interrupted/);
+  await assert.rejects(api.writeFile(dir,'3.png','data:image/png;base64,YWJj'),/size mismatch/);
+  assert.deepEqual([...files.keys()],['1.png']);
+  assert.deepEqual([...files.get('1.png')],[9,8,7]);
+});
 test('manifest encoding preserves Unicode',()=>{
   const value=JSON.stringify({name:'جزوه'});assert.equal(Buffer.from(api.bytesFromDataUrl('data:application/json;charset=utf-8,'+encodeURIComponent(value))).toString(),value);
 });

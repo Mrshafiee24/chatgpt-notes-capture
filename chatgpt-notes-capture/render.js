@@ -4,17 +4,52 @@
 // change when a reply is moved out of the conversation layout.
 globalThis.notesRender = (() => {
   const properties = ['direction','unicode-bidi','writing-mode','text-align','font-family','font-size','font-weight','font-style','font-variant','line-height','letter-spacing','word-spacing','white-space','word-break','overflow-wrap','color','background-color','text-decoration-line','text-decoration-color','text-decoration-style','vertical-align','list-style-type','list-style-position','border-top-color','border-right-color','border-bottom-color','border-left-color'];
-  function backgroundOf(node) {
-    for (let el=node;el;el=el.parentElement) {
-      const color=getComputedStyle(el).backgroundColor;
-      if (color && color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)') return color;
+  const pseudoProperties = ['content','display','position','inset','top','right','bottom','left','width','height','min-width','min-height','max-width','max-height','font-family','font-size','font-weight','font-style','line-height','letter-spacing','color','background','background-color','background-image','background-size','background-position','opacity','transform','vertical-align','margin','padding','border','border-radius','box-sizing','text-decoration','white-space','direction','unicode-bidi','list-style-type'];
+  const pseudoExpectations=new WeakMap();
+  function opaqueColor(elements) {
+    const rootDark = getComputedStyle(document.documentElement).colorScheme.includes('dark');
+    let result = rootDark ? [33,33,33] : [255,255,255];
+    for (const element of elements) {
+      const color=getComputedStyle(element).backgroundColor;
+      const match=/^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?\s*\)$/.exec(color);
+      if (!match) continue;
+      const alpha=match[4]===undefined?1:Number(match[4]);
+      if (!Number.isFinite(alpha)) continue;
+      result=result.map((value,i)=>Math.round(Number(match[i+1])*alpha+value*(1-alpha)));
     }
-    return getComputedStyle(document.documentElement).colorScheme.includes('dark') ? '#212121' : '#ffffff';
+    return `rgb(${result.join(', ')})`;
+  }
+  function backgroundOf(node) {
+    const ancestors=[];
+    // The clone paints its own background. Only composite ancestor colors
+    // beneath it, otherwise translucent root backgrounds get applied twice.
+    for (let el=node.parentElement;el;el=el.parentElement) ancestors.unshift(el);
+    return opaqueColor(ancestors);
+  }
+  function preserveGeneratedContent(original,copy,index,rules) {
+    for (const pseudo of ['before','after','marker']) {
+      const style=getComputedStyle(original,`::${pseudo}`);
+      const content=style.content;
+      if(!content || content==='none' || content==='normal') continue;
+      const selector=`[data-nc-pseudo="${index}"]::${pseudo}`;
+      // Copy the computed declaration so ancestor-specific selectors are not
+      // needed after the reply is moved out of the conversation layout.
+      const declarations=pseudoProperties.map(name=>{
+        const value=style.getPropertyValue(name);
+        return value ? `${name}:${value} !important;` : '';
+      }).join('');
+      copy.setAttribute('data-nc-pseudo',String(index));
+      rules.push(`${selector}{${declarations}}`);
+      const expected=pseudoExpectations.get(copy)||[];
+      expected.push(pseudo);
+      pseudoExpectations.set(copy,expected);
+    }
   }
   function cloneReply(source) {
     const clone=source.cloneNode(true);
     const originals=[source,...source.querySelectorAll('*')];
     const copies=[clone,...clone.querySelectorAll('*')];
+    const pseudoRules=[];
     for (let i=0;i<originals.length;i++) {
       const original=originals[i], copy=copies[i];
       const computed=getComputedStyle(original);
@@ -23,6 +58,7 @@ globalThis.notesRender = (() => {
         const value=computed.getPropertyValue(prop);
         if (value) copy.style.setProperty(prop,value,'important');
       }
+      preserveGeneratedContent(original,copy,i,pseudoRules);
       if (original instanceof HTMLImageElement) {
         copy.removeAttribute('srcset');copy.removeAttribute('sizes');
         copy.loading='eager';
@@ -34,7 +70,20 @@ globalThis.notesRender = (() => {
         context.drawImage(original,0,0);
       }
       if (original instanceof HTMLIFrameElement && original.getBoundingClientRect().height>0) throw new Error('Embedded iframe content is not supported');
+      if (original instanceof HTMLVideoElement && original.getBoundingClientRect().height>0) throw new Error('Visible videos require a still frame and cannot be captured reliably');
     }
+    // Keep visual meaning of Markdown task-list checkboxes, including checked
+    // state, while excluding arbitrary form values from captured material.
+    const sourceCheckboxes=[...source.querySelectorAll('input[type="checkbox"]')];
+    clone.querySelectorAll('input[type="checkbox"]').forEach((el,index)=>{
+      const checked=sourceCheckboxes[index]?.checked??el.checked;
+      const marker=document.createElement('span');
+      marker.textContent=checked?'☑':'☐';
+      marker.setAttribute('role','img');
+      marker.setAttribute('aria-label',checked?'Checked':'Unchecked');
+      marker.style.cssText='display:inline-block!important;font:inherit!important;vertical-align:baseline!important;margin-inline-end:0.35em!important;color:inherit!important;';
+      el.replaceWith(marker);
+    });
     clone.querySelectorAll('button,[contenteditable],textarea,input').forEach(el=>el.remove());
     // Code wraps to prevent silent loss of text. Math stays in its native direction.
     clone.querySelectorAll('pre,pre code').forEach(el=>{
@@ -42,7 +91,19 @@ globalThis.notesRender = (() => {
       el.style.setProperty('overflow-wrap','anywhere','important');
       el.style.setProperty('max-width','100%','important');
     });
-    clone.querySelectorAll('img,canvas').forEach(el=>{
+    const originalMedia=[...source.querySelectorAll('img,canvas')];
+    clone.querySelectorAll('img,canvas').forEach((el,index)=>{
+      const original=originalMedia[index];
+      if (original) {
+        const rect=original.getBoundingClientRect();
+        if(rect.width>0 && rect.height>0) {
+          el.style.setProperty('width',`${rect.width}px`,'important');
+          el.style.setProperty('aspect-ratio',`${rect.width} / ${rect.height}`,'important');
+          const fit=getComputedStyle(original).objectFit;
+          el.style.setProperty('object-fit',fit,'important');
+          el.style.setProperty('object-position',getComputedStyle(original).objectPosition,'important');
+        }
+      }
       el.style.setProperty('max-width','100%','important');
       el.style.setProperty('height','auto','important');
     });
@@ -62,6 +123,11 @@ globalThis.notesRender = (() => {
       el.style.setProperty('width','100%','important');
       el.style.setProperty('table-layout','fixed','important');
     });
+    if(pseudoRules.length) {
+      const sheet=document.createElement('style');
+      sheet.textContent=pseudoRules.join('\n');
+      clone.append(sheet);
+    }
     return {clone,background:backgroundOf(source)};
   }
   async function waitForAssets(root,timeout=10000) {
@@ -70,22 +136,40 @@ globalThis.notesRender = (() => {
       ...[...root.querySelectorAll('img')].filter(img=>getComputedStyle(img).display!=='none' && img.getClientRects().length).map(async img=>{
         await img.decode();
         if (!img.naturalWidth) throw new Error('Image did not load');
+        if (/^(?:data:image\/gif;|.*\.gif(?:[?#]|$))/i.test(img.currentSrc||img.src||'')) throw new Error('Animated GIF images cannot be captured consistently; use a still image');
       }),
       document.fonts?.ready || Promise.resolve()
     ]);
     try {await Promise.race([ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Rendering assets timed out')),timeout);})]);}
     finally {clearTimeout(timer);}
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+    for(const node of [root,...root.querySelectorAll('[data-nc-pseudo]')]) {
+      for(const pseudo of pseudoExpectations.get(node)||[]) {
+        const content=getComputedStyle(node,`::${pseudo}`).content;
+        if(!content || content==='none' || content==='normal') throw new Error(`Generated CSS content (::${pseudo}) was lost during capture`);
+      }
+    }
+    if([...root.querySelectorAll('animate,animateMotion,animateTransform')].some(el=>{
+      const svg=el.closest('svg');
+      return svg?.getClientRects().length && getComputedStyle(svg).display!=='none';
+    })) throw new Error('Animated SVG content cannot be captured consistently');
+  }
+  function freezeAnimations(root) {
+    for (const animation of root.getAnimations?.({subtree:true})||[]) {
+      try { animation.pause(); } catch { /* Detached or completed animation. */ }
+    }
   }
   function assertNoOverflow(root) {
     const bounds=root.getBoundingClientRect();
     const rootOverflow=root.scrollWidth>root.clientWidth+2;
-    for(const node of root.querySelectorAll('p,pre,table,.katex-display,img,canvas,figure,svg,div')) {
+    if(root.scrollHeight>root.clientHeight+2) throw new Error('Vertical overflow: content exceeds measured capture height');
+    for(const node of root.querySelectorAll('*')) {
       const rect=node.getBoundingClientRect();
       if(!rect.width || !rect.height) continue;
+      if(rect.top<bounds.top-2 || rect.bottom>bounds.bottom+2) throw new Error(`Vertical overflow in ${node.localName}; content extends beyond capture bounds`);
       if(rect.left<bounds.left-2 || rect.right>bounds.right+2 || (node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(getComputedStyle(node).overflowX))) throw new Error(`Horizontal overflow in ${node.matches('.katex-display')?'equation':node.localName} (${Math.ceil(Math.max(rect.width,node.scrollWidth))}px; capture ${root.clientWidth}px). Increase Width or shorten this element.`);
     }
     if(rootOverflow) throw new Error(`Content requires ${root.scrollWidth}px; capture width is ${root.clientWidth}px. Increase Width.`);
   }
-  return {cloneReply,waitForAssets,assertNoOverflow};
+  return {cloneReply,waitForAssets,assertNoOverflow,freezeAnimations};
 })();

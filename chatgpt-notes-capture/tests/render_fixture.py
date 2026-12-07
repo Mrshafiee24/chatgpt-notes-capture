@@ -58,5 +58,105 @@ with sync_playwright() as pw:
         validity=page.evaluate('''() => {const field=document.querySelector('#folder');return ['ML_Notes','ML-Notes','bad/name','bad name'].map(value=>{field.value=value;return field.checkValidity();});}''')
         assert validity == [True,True,False,False], validity
         print('Chrome HTML folder pattern validation passed')
+        popup=page.evaluate('''() => ({startTop:document.querySelector('#startBtn').getBoundingClientRect().top,
+          advancedClosed:!document.querySelector('#advancedSettings').open,
+          format:document.querySelector('#format').value})''')
+        assert popup['startTop'] < 390 and popup['advancedClosed'] and popup['format']=='png', popup
+        page.locator('#advancedSettings summary').click()
+        page.locator('#pdfLayout').select_option('a4')
+        assert page.locator('#width').input_value() == '800'
+        assert page.locator('#height').input_value() == '1130'
+        print('Compact popup and A4 capture preset passed:',popup)
+        page.locator('#scope').select_option('range')
+        assert page.locator('#rangeFields').is_visible()
+        page.locator('#scope').select_option('last')
+        assert not page.locator('#rangeFields').is_visible()
+        print('Loaded reply range controls passed')
+        page.goto((ROOT / 'folder.html').as_uri()+'?session=Test_2026')
+        folders=page.evaluate('''async () => {
+          window.chrome={storage:{local:{async get(){return {captureDestination:{id:'valid-folder',name:'Notes'}};}}}};
+          window.notesOutput={
+            validSession:s=>s==='Test_2026',
+            validFolderId:s=>typeof s==='string' && s.length>0,
+            lookup:async()=>({kind:'directory'}),
+            sessionDirectory:async()=>({async *entries(){
+              for(const name of ['2.png','notes.pdf','1.png','unrelated.txt']) {
+                yield [name,{kind:'file',getFile:async()=>new File(['test'],name)}];
+              }
+            }})
+          };
+          await loadExisting();
+          return [...document.querySelectorAll('#sessionList li')].map(e=>e.textContent);
+        }''')
+        assert len(folders)==3 and folders[0].startswith('Open 1.png') and folders[1].startswith('Open 2.png') and folders[2].startswith('Open notes.pdf'), folders
+        print('Chosen-folder session file browser passed')
+        # Regression cases from actual capture bugs. All checks use the
+        # installed Chrome layout engine, with no ChatGPT account or network.
+        page.set_content('''<style>
+          .chat .prefix::before { content:"★"; color:rgb(8, 24, 48); font-weight:bold; }
+          .chat img { width:320px; height:100px; object-fit:cover; }
+        </style><main class="chat" style="background:rgba(20,40,60,.5)">
+          <article id="source" style="width:340px">
+            <h2 style="margin-top:40px">Important first heading</h2>
+            <p class="prefix">A generated icon and Persian text: یادگیری ماشین</p>
+            <label><input type="checkbox" checked disabled> Done</label>
+            <label><input type="checkbox" disabled> Pending</label>
+            <img src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20'%3E%3Crect width='20' height='20' fill='red'/%3E%3C/svg%3E">
+          </article></main>''')
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        regression = page.evaluate('''() => {
+          const source=document.querySelector('#source');
+          const {clone,background}=notesRender.cloneReply(source);
+          const overlay=document.createElement('div');
+          overlay.style.cssText='position:fixed;left:0;top:0;width:170px;height:800px';
+          clone.style.cssText+=';width:170px!important;margin:0!important;padding:0!important;display:flow-root!important';
+          overlay.append(clone);document.body.append(overlay);
+          const root=clone.getBoundingClientRect();
+          const last=clone.querySelector('img').getBoundingClientRect();
+          const pseudo=getComputedStyle(clone.querySelector('.prefix'),'::before').content;
+          const checks=[...clone.querySelectorAll('span[role="img"]')].map(e=>e.textContent);
+          const img=clone.querySelector('img');
+          const imageHeight=img.getBoundingClientRect().height;
+          notesRender.assertNoOverflow(clone);
+          const value={marginContained:last.bottom<=root.bottom+1,
+            pseudo,checks,imageHeight,objectFit:getComputedStyle(img).objectFit,
+            background,rootHeight:root.height};
+          overlay.remove();
+          return value;
+        }''')
+        assert regression['marginContained'], regression
+        assert regression['pseudo'] == '"★"', regression
+        assert regression['checks'] == ['☑','☐'], regression
+        assert abs(regression['imageHeight'] - 53.125) < 2, regression
+        assert regression['objectFit'] == 'cover', regression
+        assert regression['background'] == 'rgb(138, 148, 158)', regression
+        print('Margin, CSS pseudo, task checkbox, image crop and translucent background regression passed')
+
+        # A translucent root should paint exactly once above the opaque
+        # ancestor backdrop, without being pre-composited into that backdrop.
+        page.set_content('''<div style="background:rgb(200, 200, 200)">
+          <article id="source" style="background:rgba(20,40,60,.5)">Text</article>
+        </div>''')
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        color=page.evaluate('''() => {
+          const source=document.querySelector('#source');
+          const {clone,background}=notesRender.cloneReply(source);
+          const frame=document.createElement('div');frame.style.background=background;
+          frame.append(clone);document.body.append(frame);
+          return {background,alpha:getComputedStyle(clone).backgroundColor};
+        }''')
+        assert color['background']=='rgb(200, 200, 200)' and color['alpha']=='rgba(20, 40, 60, 0.5)',color
+        print('Translucent source background composites only once')
+
+        page.set_content('<article id="source" style="width:320px;height:40px"><div style="height:150px">Clipped child</div></article>')
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        overflow=page.evaluate('''() => {
+          const clone=notesRender.cloneReply(document.querySelector('#source')).clone;
+          document.body.append(clone);
+          try{notesRender.assertNoOverflow(clone);return false;}
+          catch(error){return /Vertical overflow/.test(error.message);}
+        }''')
+        assert overflow, 'Vertical overflow was silently accepted'
+        print('Vertical overflow regression passed')
     finally:
         browser.close()

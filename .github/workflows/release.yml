@@ -42,4 +42,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" dist/*.zip --verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG" --notes "Repository organization, deterministic packaging and release automation. Capture behavior is unchanged from v1.6.2. The new pause/resume behavior still requires live acceptance. Source-available license applies; see LICENSE."
+          gh release create "$RELEASE_TAG" dist/*.zip --verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG" --generate-notes

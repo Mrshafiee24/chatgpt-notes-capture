@@ -84,5 +84,69 @@ with sync_playwright() as pw:
         assert re.search(rb"/Subtype /Image /Width 1000 /Height [0-9]+", high_res_pdf)
         assert b"/MediaBox [0 0 375.00 " in high_res_pdf
         print("Chrome 2x screenshot -> PDF at 1000px, PNG at 500px: passed")
+
+        # A4 output is a genuine page size, independent of screenshot pixels.
+        page.set_content('<p>True A4 output</p>')
+        page.add_script_tag(path=str(ROOT / 'pdf.js'))
+        a4_url=page.evaluate('''async () => {
+          const writer=new notesPdf.Writer({layout:'a4'});
+          const canvas=document.createElement('canvas');canvas.width=800;canvas.height=1130;
+          const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,800,1130);
+          await writer.addCanvas(canvas);return writer.toDataUrl();
+        }''')
+        a4_pdf=base64.b64decode(a4_url.split(',',1)[1])
+        assert b'/MediaBox [0 0 595.28 841.89]' in a4_pdf
+        print('True A4 PDF geometry passed')
+
+        # Exercise the recovery tool with real PNG File objects in Chrome.
+        page.goto((ROOT / 'converter.html').as_uri())
+        source_png=base64.b64decode(page.evaluate('''() => {
+          const c=document.createElement('canvas');c.width=12;c.height=8;
+          const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,12,8);
+          ctx.fillStyle='#247';ctx.fillRect(1,1,7,5);
+          return c.toDataURL('image/png').split(',')[1];
+        }'''))
+        page.locator('#pngFiles').set_input_files([
+          {'name':'2.png','mimeType':'image/png','buffer':source_png},
+          {'name':'1.png','mimeType':'image/png','buffer':source_png},
+        ])
+        page.locator('#layout').select_option('a4')
+        page.locator('#buildPdf').click()
+        page.locator('#downloadPdf').wait_for(state='visible',timeout=15000)
+        converted=page.evaluate('''async () => {
+          const data=await fetch(document.querySelector('#downloadPdf').href).then(r=>r.arrayBuffer());
+          return {length:data.byteLength,base64:btoa(String.fromCharCode(...new Uint8Array(data)))};
+        }''')
+        recovered=base64.b64decode(converted['base64'])
+        assert b'/Count 2' in recovered
+        assert b'/MediaBox [0 0 595.28 841.89]' in recovered
+        print(f'PNG-to-PDF recovery in installed Chrome passed: {converted["length"]} bytes')
+        page.locator('#pngFiles').set_input_files([
+          {'name':'1.png','mimeType':'image/png','buffer':source_png},
+          {'name':'3.png','mimeType':'image/png','buffer':source_png},
+        ])
+        page.locator('#buildPdf').click()
+        assert page.locator('#builderState').inner_text()=='Missing page numbers'
+        assert page.locator('#downloadPdf').is_hidden()
+        print('Missing PNG page recovery guard passed')
+
+        # Multi-page compression smoke test. These are synthetic pages, not an
+        # extrapolated guarantee about large live ChatGPT conversations.
+        page.set_content('<p>PDF multi-page compression smoke test</p>')
+        page.add_script_tag(path=str(ROOT / 'pdf.js'))
+        bulk=page.evaluate('''async () => {
+          const writer=new notesPdf.Writer({layout:'a4'});
+          const canvas=document.createElement('canvas');canvas.width=800;canvas.height=1130;
+          const ctx=canvas.getContext('2d');const start=performance.now();
+          for(let index=0;index<20;index++) {
+            ctx.fillStyle='#fff';ctx.fillRect(0,0,800,1130);
+            ctx.fillStyle='#123456';ctx.font='20px sans-serif';
+            for(let row=0;row<30;row++)ctx.fillText(`Page ${index+1} section ${row} / تست فارسی`,25,35+row*34);
+            await writer.addCanvas(canvas);
+          }
+          const pdf=writer.toBytes();return {size:pdf.length,pages:writer.pages.length,elapsedMs:performance.now()-start};
+        }''')
+        assert bulk['pages']==20 and bulk['size']>1000,bulk
+        print('20-page Chrome PDF smoke test passed:', bulk)
     finally:
         browser.close()

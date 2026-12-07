@@ -36,26 +36,33 @@ globalThis.notesConversation = (() => {
     }
     return entries;
   }
-  function select(entries,scope) {
+  function select(entries,scope,range=null) {
     if (!entries.length) throw new Error(`No loaded assistant replies found (modern response nodes: ${document.querySelectorAll(MODERN).length}, response bodies: ${document.querySelectorAll(BODY).length}, role nodes: ${document.querySelectorAll(ROLE).length}, assistant turn nodes: ${document.querySelectorAll(TURN).length}, content nodes: ${document.querySelectorAll(CONTENT).length}).`);
-    const selected = scope==='all' ? entries : [entries.at(-1)];
+    let selected;
+    if(scope==='range') {
+      const start=range?.start,end=range?.end;
+      if(!Number.isInteger(start) || !Number.isInteger(end) || start<1 || end<start || end>entries.length) {
+        throw new Error(`Reply range ${start ?? '?'}–${end ?? '?'} is unavailable; only ${entries.length} loaded assistant replies were found. Scroll through the conversation or change the range.`);
+      }
+      selected=entries.slice(start-1,end);
+    } else selected=scope==='all' ? entries : [entries.at(-1)];
     const missing = selected.filter(entry=>!entry.ready);
     if (missing.length) throw new Error(`${missing.length} selected assistant reply(s) cannot be captured: ${missing[0].reason}`);
     return selected;
   }
   const signature = entry => entry.content.innerHTML;
   const delay = ms => new Promise(resolve=>setTimeout(resolve,ms));
-  function assertUnchanged(snapshot, scope) {
+  function assertUnchanged(snapshot, scope, range=null) {
     if (generating()) throw new Error('ChatGPT is generating a response');
     for (const item of snapshot) {
       if (!item.node.isConnected || !item.content.isConnected || !item.node.contains(item.content) || signature(item)!==item.signature) throw new Error('Selected assistant content changed or was unloaded during capture');
     }
     if (scope) {
-      const current = select(discover(),scope);
+      const current = select(discover(),scope,range);
       if (current.length !== snapshot.length || current.some((item,i)=>item.node!==snapshot[i].node || item.content!==snapshot[i].content)) throw new Error('Selected conversation scope changed during capture');
     }
   }
-  async function prepare(scope,checkCancelled=()=>{},quietMs=1200,timeoutMs=15000) {
+  async function prepare(scope,checkCancelled=()=>{},quietMs=1200,timeoutMs=15000,range=null) {
     const deadline=Date.now()+timeoutMs;
     let previous=null,quietSince=0,lastError=null;
     while(Date.now()<deadline) {
@@ -63,7 +70,7 @@ globalThis.notesConversation = (() => {
       if(generating()) {previous=null;lastError=null;await delay(200);continue;}
       const entries=discover();
       let selected;
-      try {selected=select(entries,scope);lastError=null;} catch(error) {previous=null;lastError=error;await delay(200);continue;}
+      try {selected=select(entries,scope,range);lastError=null;} catch(error) {previous=null;lastError=error;await delay(200);continue;}
       const current=selected.map(entry=>({...entry,signature:signature(entry)}));
       const same=previous && previous.length===current.length && previous.every((item,i)=>item.node===current[i].node && item.content===current[i].content && item.signature===current[i].signature);
       if(!same) quietSince=Date.now();

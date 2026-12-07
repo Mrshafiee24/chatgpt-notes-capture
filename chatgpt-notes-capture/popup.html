@@ -1,18 +1,38 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"><title>ChatGPT Notes Capture</title></head>
-<body><main><h1>Notes Capture</h1><p class="subtitle">Local screenshots from the current ChatGPT tab</p>
-<form id="settings"><label>Capture scope<select id="scope"><option value="last">Last assistant response</option><option value="all">All loaded assistant responses</option></select></label>
-<button type="button" class="secondary" id="presetBtn">Academic Notes · 1100 × 1350</button>
-<label>Segmentation<select id="segmentation"><option value="sections">Academic sections (H2)</option><option value="height">Automatic height only</option></select></label>
-<label>Capture review<select id="review"><option value="off">Capture immediately</option><option value="on">Review measured pages first</option></select></label>
-<div class="row"><label>Width (px)<input id="width" type="number" min="500" max="2200" value="1100" required></label><label>Max height (px)<input id="height" type="number" min="300" max="5000" value="1350" required></label></div>
-<label>Session name<input id="folder" type="text" maxlength="36" value="ML_Notes" pattern="[A-Za-z0-9_\-]+" required></label>
-<section class="output-settings"><h2>Output</h2><label>File format<select id="format"><option value="png">PNG images</option><option value="pdf">One PDF document</option><option value="both">PNG images + one PDF</option></select></label><p id="destinationLabel">Chrome downloads</p><button type="button" class="secondary" id="chooseFolderBtn">Choose save folder</button><small>PNG pages: 1.png, 2.png, ... · PDF: notes.pdf</small><small>PDF preserves available screenshot detail, up to 2× resolution.</small><label>Page padding<select id="padding"><option value="0">None</option><option value="16">16 px</option><option value="24" selected>24 px (recommended)</option><option value="32">32 px</option></select></label></section>
-<button id="startBtn" type="submit">Capture notes</button><button type="button" class="secondary" id="cancelBtn">Cancel capture</button></form>
-<div class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><progress id="progress" max="1" value="0" aria-label="Completed replies"></progress><small id="replies"></small><small id="saved"></small></div>
-<button type="button" class="secondary" id="exportBtn" disabled>Export capture manifest</button><button type="button" class="secondary" id="downloadsBtn">Open downloads</button>
-<button type="button" class="secondary" id="showOutputBtn" disabled>Show saved files</button><small id="outputSession"></small>
-<button type="button" class="secondary" id="diagnosticsBtn">Inspect page structure</button>
-<div id="diagnosticsPanel" hidden><label>DOM diagnostics (no message text)<textarea id="diagnosticsOutput" rows="8" readonly></textarea></label><button type="button" class="secondary" id="copyDiagnosticsBtn">Copy diagnostics</button></div>
-<details><summary>Academic section guide</summary><p>Use a level-2 Markdown heading for each independent section. Aim for 1150 px rendered height and a maximum of 1350 px at 1100 px width. The actual layout is measured during capture; text generation cannot guarantee pixel dimensions.</p><button type="button" class="secondary" id="promptBtn">Copy section prompt</button></details>
-<p class="help">Keep this tab visible during capture. Every run creates a new session subfolder in the chosen destination.</p></main><script src="popup.js"></script></body></html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"><title>ChatGPT Notes Capture</title></head>
+<body><main>
+  <header><h1>Notes Capture</h1><p class="subtitle">Save notes from your current ChatGPT tab</p></header>
+  <form id="settings">
+    <label>Capture scope<select id="scope"><option value="last">Last assistant response</option><option value="all">All loaded responses</option><option value="range">Loaded reply range</option></select></label>
+    <div id="rangeFields" class="row" hidden><label>First reply<input id="rangeStart" type="number" min="1" max="10000" value="1" required></label><label>Last reply<input id="rangeEnd" type="number" min="1" max="10000" value="1" required></label></div>
+    <label>Output format<select id="format"><option value="png">PNG images</option><option value="pdf">One PDF</option><option value="both">PNG images + PDF</option></select></label>
+    <label>Session name<input id="folder" type="text" maxlength="36" value="ML_Notes" pattern="[A-Za-z0-9_\-]+" required></label>
+    <button id="startBtn" type="submit">Capture notes</button>
+    <details id="advancedSettings"><summary>Advanced settings</summary>
+      <label>PDF page layout<select id="pdfLayout"><option value="screen">Screen notes (original page size)</option><option value="a4">Print A4 with margins</option></select></label>
+      <button type="button" class="secondary" id="presetBtn">Reset academic screen preset</button>
+      <label>Segmentation<select id="segmentation"><option value="sections">Academic sections (H2)</option><option value="height">Automatic height</option></select></label>
+      <label>Page review<select id="review"><option value="off">Capture immediately</option><option value="on">Review measured pages first</option></select></label>
+      <div class="row"><label>Width (CSS px)<input id="width" type="number" min="500" max="2200" value="1100" required></label><label>Max height (CSS px)<input id="height" type="number" min="300" max="5000" value="1350" required></label></div>
+      <label>Page padding<select id="padding"><option value="0">None</option><option value="16">16 px</option><option value="24" selected>24 px</option><option value="32">32 px</option></select></label>
+      <p class="help">A4 preset: 800 × 1130 CSS px. PDF retains available screenshot pixels up to 2× and remains image based.</p>
+    </details>
+  </form>
+  <section class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><progress id="progress" max="1" value="0" aria-label="Completed replies"></progress><small id="replies"></small><small id="saved"></small></section>
+  <div class="actions"><button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button><button type="button" class="secondary" id="showOutputBtn" disabled>Show saved file</button></div>
+  <p class="destination" id="destinationLabel">Chrome downloads / ChatGPT_Notes</p>
+  <details id="moreActions"><summary>Files and tools</summary>
+    <button type="button" class="secondary" id="chooseFolderBtn">Choose save folder</button>
+    <button type="button" class="secondary" id="downloadsBtn">Open downloads</button>
+    <button type="button" class="secondary" id="exportBtn" disabled>Export capture manifest</button>
+    <button type="button" class="secondary" id="rebuildPdfBtn">Rebuild PDF from saved PNGs</button>
+    <small id="outputSession"></small>
+    <h2 class="small-heading">Recent sessions</h2><div id="historyList" class="history-list"><small>No sessions yet</small></div>
+    <button type="button" class="secondary" id="diagnosticsBtn">Inspect page structure</button>
+    <div id="diagnosticsPanel" hidden><label>DOM diagnostics (no message text)<textarea id="diagnosticsOutput" rows="8" readonly></textarea></label><button type="button" class="secondary" id="copyDiagnosticsBtn">Copy diagnostics</button></div>
+    <p class="help">The extension captures loaded replies only. For long chats, scroll through older responses before capturing all.</p>
+    <button type="button" class="secondary" id="promptBtn">Copy academic section prompt</button>
+  </details>
+  <p class="help">Keep this tab visible while capturing. Every run creates a new session folder.</p>
+</main><script src="popup.js"></script></body></html>

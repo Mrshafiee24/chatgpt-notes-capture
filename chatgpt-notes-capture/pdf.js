@@ -7,6 +7,7 @@ globalThis.notesPdf = (() => {
   const MAX_COMPRESSED_BYTES = 32 * 1024 * 1024;
   const MAX_PAGE_PIXELS = 12_000_000;
   const SCALE = 0.75; // 96 CSS pixels per inch -> 72 PDF points per inch.
+  const A4 = {width:595.28,height:841.89,margin:36};
 
   // Use real screenshot detail where available; enlarging a 1x screenshot
   // cannot create new detail. Limit large pages to control browser memory.
@@ -18,7 +19,9 @@ globalThis.notesPdf = (() => {
   }
 
   class Writer {
-    constructor() {
+    constructor({layout='screen'}={}) {
+      if(!['screen','a4'].includes(layout)) throw new Error('Unsupported PDF layout');
+      this.layout=layout;
       this.pages = [];
       this.compressedBytes = 0;
     }
@@ -30,21 +33,38 @@ globalThis.notesPdf = (() => {
       }
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Cannot read PDF page pixels');
-      const rgba = context.getImageData(0,0,width,height).data;
+      // Process bounded 64-row strips instead of materializing a full 12 MP
+      // RGBA readback and RGB filter buffer at the same time.
       const stride = width * 3 + 1;
-      const filtered = new Uint8Array(stride * height);
-      for (let y=0;y<height;y++) {
-        let out=y*stride;
-        filtered[out++]=1; // PNG Sub filter for better compression of text.
-        for (let x=0;x<width;x++) {
-          const pos=(y*width+x)*4;
-          if(rgba[pos+3]!==255) throw new Error('PDF capture page is not opaque');
-          for(let channel=0;channel<3;channel++) {
-            filtered[out++]=(rgba[pos+channel]-(x ? rgba[pos+channel-4] : 0)+256)&255;
+      const compressor=new CompressionStream('deflate');
+      const compressedResult=new Response(compressor.readable).arrayBuffer();
+      const streamWriter=compressor.writable.getWriter();
+      let compressed;
+      try {
+        for(let top=0;top<height;top+=64) {
+          const rows=Math.min(64,height-top);
+          const rgba=context.getImageData(0,top,width,rows).data;
+          const filtered=new Uint8Array(stride*rows);
+          for(let y=0;y<rows;y++) {
+            let out=y*stride;
+            filtered[out++]=1; // PNG Sub predictor resets each scanline.
+            for(let x=0;x<width;x++) {
+              const pos=(y*width+x)*4;
+              if(rgba[pos+3]!==255) throw new Error('PDF capture page is not opaque');
+              for(let channel=0;channel<3;channel++) {
+                filtered[out++]=(rgba[pos+channel]-(x ? rgba[pos+channel-4] : 0)+256)&255;
+              }
+            }
           }
+          await streamWriter.write(filtered);
         }
+        await streamWriter.close();
+        compressed=new Uint8Array(await compressedResult);
+      } catch(error) {
+        await streamWriter.abort(error).catch(()=>{});
+        await compressedResult.catch(()=>{});
+        throw error;
       }
-      const compressed = new Uint8Array(await new Response(new Blob([filtered]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer());
       if (this.compressedBytes + compressed.length > MAX_COMPRESSED_BYTES) {
         throw new Error('PDF size exceeds the 32 MiB safety limit. Capture fewer pages per session.');
       }
@@ -68,16 +88,23 @@ globalThis.notesPdf = (() => {
         const pageId=3+i*3;
         const imageId=pageId+1;
         const contentId=pageId+2;
-        // The printed page dimensions track CSS layout, not device pixels.
-        const width=(page.cssWidth*SCALE).toFixed(2);
-        const height=(page.cssHeight*SCALE).toFixed(2);
-        object(pageId,()=>write(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\n`));
+        // Screen layout retains CSS page size. A4 uses a true 210x297mm page
+        // with 12.7mm margins and fits the entire image without cropping.
+        const sourceWidth=page.cssWidth*SCALE,sourceHeight=page.cssHeight*SCALE;
+        const factor=this.layout==='a4'?Math.min((A4.width-2*A4.margin)/sourceWidth,(A4.height-2*A4.margin)/sourceHeight):1;
+        const width=(sourceWidth*factor).toFixed(2);
+        const height=(sourceHeight*factor).toFixed(2);
+        const mediaWidth=this.layout==='a4'?A4.width.toFixed(2):width;
+        const mediaHeight=this.layout==='a4'?A4.height.toFixed(2):height;
+        const x=this.layout==='a4'?((A4.width-Number(width))/2).toFixed(2):'0';
+        const y=this.layout==='a4'?((A4.height-Number(height))/2).toFixed(2):'0';
+        object(pageId,()=>write(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${mediaWidth} ${mediaHeight}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\n`));
         object(imageId,()=>{
           write(`<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns ${page.width} >> /Length ${page.compressed.length} >>\nstream\n`);
           append(page.compressed);
           write('\nendstream\n');
         });
-        const content=encoder.encode(`q\n${width} 0 0 ${height} 0 0 cm\n/Im0 Do\nQ\n`);
+        const content=encoder.encode(`q\n${width} 0 0 ${height} ${x} ${y} cm\n/Im0 Do\nQ\n`);
         object(contentId,()=>{
           write(`<< /Length ${content.length} >>\nstream\n`);
           append(content);

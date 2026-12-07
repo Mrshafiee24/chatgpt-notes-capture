@@ -12,6 +12,7 @@
 !/docs/
 /docs/*
 !/docs/RELEASING.md
+!/docs/ACCEPTANCE.md
 !/.github/
 !/.github/workflows/
 !/.github/workflows/ci.yml
@@ -25,6 +26,8 @@
 !/chatgpt-notes-capture/render.js
 !/chatgpt-notes-capture/conversation.js
 !/chatgpt-notes-capture/output.js
+!/chatgpt-notes-capture/converter.html
+!/chatgpt-notes-capture/converter.js
 !/chatgpt-notes-capture/pdf.js
 !/chatgpt-notes-capture/folder.html
 !/chatgpt-notes-capture/folder.js

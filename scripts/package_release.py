@@ -1,6 +1,6 @@
 """Build and validate a reproducible, allowlisted Chrome extension archive.
 
-Usage: python scripts/package_release.py [--check]
+Usage: python scripts/package_release.py [--check] [--development]
 """
 
 import argparse
@@ -20,6 +20,8 @@ RUNTIME_FILES = (
     "folder.html",
     "folder.js",
     "output.js",
+    "converter.html",
+    "converter.js",
     "pdf.js",
     "popup.html",
     "popup.js",
@@ -31,7 +33,12 @@ RUNTIME_FILES = (
 PACKAGE_FILES = {**{name: SOURCE / name for name in RUNTIME_FILES}, "LICENSE": ROOT / "LICENSE"}
 
 
-def build() -> Path:
+def archive_path(version: str, development: bool) -> Path:
+    filename = "ChatGPT_Notes_Capture_UNRELEASED.zip" if development else f"ChatGPT_Notes_Capture_v{version}.zip"
+    return DIST / filename
+
+
+def build(development: bool = False) -> Path:
     manifest = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
     version = manifest["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
@@ -43,7 +50,7 @@ def build() -> Path:
             raise FileNotFoundError(f"Missing runtime asset: {relative}")
 
     DIST.mkdir(exist_ok=True)
-    archive = DIST / f"ChatGPT_Notes_Capture_v{version}.zip"
+    archive = archive_path(version, development)
     with ZipFile(archive, "w", compression=ZIP_DEFLATED, compresslevel=9) as output:
         for relative, source in sorted(PACKAGE_FILES.items()):
             info = ZipInfo(f"chatgpt-notes-capture/{relative}", date_time=(2020, 1, 1, 0, 0, 0))
@@ -51,7 +58,7 @@ def build() -> Path:
             info.external_attr = 0o644 << 16
             output.writestr(info, source.read_bytes(), compress_type=ZIP_DEFLATED, compresslevel=9)
     verify(archive)
-    print(f"Verified release archive: {archive} ({archive.stat().st_size} bytes)")
+    print(f"Verified {'development' if development else 'release'} archive: {archive} ({archive.stat().st_size} bytes)")
     return archive
 
 
@@ -71,11 +78,12 @@ def verify(archive: Path) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Verify the expected archive without rebuilding")
+    parser.add_argument("--development", action="store_true", help="Build an explicitly unreleased test archive")
     args = parser.parse_args()
     if args.check:
         version = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))["version"]
-        path = DIST / f"ChatGPT_Notes_Capture_v{version}.zip"
+        path = archive_path(version, args.development)
         verify(path)
-        print(f"Verified existing release archive: {path}")
+        print(f"Verified existing {'development' if args.development else 'release'} archive: {path}")
     else:
-        build()
+        build(args.development)

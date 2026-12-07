@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const statusKey = 'captureStatus';
 const prefsKey = 'capturePreferences';
-const fields = ['scope','segmentation','review','width','height','padding','folder','format'];
+const fields = ['scope','segmentation','review','width','height','padding','folder','format','pdfLayout','rangeStart','rangeEnd'];
 const sectionPrompt = 'Write complete academic notes in independent sections. Start each section with a level-2 Markdown heading (##). Target a rendered height of about 1150 CSS pixels at 1100 CSS pixels width, with a maximum of 1350 pixels as a layout goal, not a guarantee. Keep paragraphs short, preserve Persian RTL and English technical terms, use separate display equations, and avoid wide tables. If a section becomes long, continue under a new level-2 heading with a meaningful title. Never omit required concepts merely to meet the size target.';
 async function savePreferences() {
   if (!$('settings').checkValidity()) return;
@@ -28,36 +28,67 @@ async function refresh() {
   const active=['Preparing','Capturing','Saving','Paused','Cancelling'].includes(state?.phase);
   $('startBtn').disabled = active;
   $('exportBtn').disabled = active || !state?.jobId;
-  $('showOutputBtn').disabled=active || !state?.count || !!state?.destinationId;
+  $('showOutputBtn').disabled=active || !state?.count;
   $('chooseFolderBtn').disabled=active;
   const {captureDestination}=await chrome.storage.local.get('captureDestination');
   $('destinationLabel').textContent=captureDestination?.name?`Selected folder: ${captureDestination.name}`:'Chrome downloads / ChatGPT_Notes';
   $('outputSession').textContent=state?.session?`Last session: ${state.session}`:'';
   $('progress').max=state?.totalReplies||1;
-  $('progress').value=state?.completedReplies||0;
+  const fraction=state?.currentReplyPages>0?Math.min(1,(state.currentReplyDone||0)/state.currentReplyPages):0;
+  $('progress').value=Math.min(state?.totalReplies||1,(state?.completedReplies||0)+fraction);
   $('replies').textContent=state?.totalReplies?`${state.completedReplies||0}/${state.totalReplies} selected replies completed · ${state.loadedReplies??'?'} loaded`:'';
   for(const id of [...fields,'presetBtn']) $(id).disabled=active;
+  $('pdfLayout').disabled=active || $('format').value==='png';
   $('cancelBtn').disabled = !['Preparing','Capturing','Saving','Paused'].includes(state?.phase);
+  const {captureHistory=[]}=await chrome.storage.local.get('captureHistory');
+  const historyList=$('historyList');
+  historyList.replaceChildren();
+  if(!Array.isArray(captureHistory) || !captureHistory.length) {
+    const empty=document.createElement('small');empty.textContent='No sessions yet';historyList.append(empty);
+  } else {
+    for(const entry of captureHistory.slice(0,8)) {
+      const row=document.createElement('div');row.className='history-row';
+      const label=document.createElement('span');label.textContent=`${entry.session}: ${entry.phase} · ${entry.count} page(s)`;
+      const show=document.createElement('button');show.className='secondary';show.type='button';show.textContent='Open';
+      show.disabled=active;
+      show.addEventListener('click',async()=>{try{await request('SHOW_HISTORY_OUTPUT',{jobId:entry.jobId});window.close();}catch(error){$('message').textContent=error.message;}});
+      row.append(label,show);historyList.append(row);
+    }
+  }
 }
 $('settings').addEventListener('submit',async event => {
   event.preventDefault();
   const width = Number($('width').value), maxHeight=Number($('height').value), startNumber=1,padding=Number($('padding').value);
   const folder = $('folder').value;
-  if (![width,maxHeight,startNumber].every(Number.isInteger) || width<500 || width>2200 || maxHeight<300 || maxHeight>5000 || startNumber<1 || startNumber>999999 || !/^[A-Za-z0-9_-]+$/.test(folder)) {
+  const rangeStart=Number($('rangeStart').value),rangeEnd=Number($('rangeEnd').value);
+  if (![width,maxHeight,startNumber].every(Number.isInteger) || width<500 || width>2200 || maxHeight<300 || maxHeight>5000 || startNumber<1 || startNumber>999999 || !/^[A-Za-z0-9_-]+$/.test(folder) || ($('scope').value==='range' && (!Number.isInteger(rangeStart) || !Number.isInteger(rangeEnd) || rangeStart<1 || rangeEnd<rangeStart || rangeEnd>10000))) {
     $('message').textContent='Check dimensions, numbering and folder label.';return;
   }
   const session = `${folder}_${new Date().toISOString().replace(/[-:.TZ]/g,'')}_${crypto.randomUUID().slice(0,8)}`;
   $('startBtn').disabled=true;
-  try {await chrome.storage.local.set({[prefsKey]:Object.fromEntries(fields.map(id=>[id,$(id).value]))});const {captureDestination}=await chrome.storage.local.get('captureDestination');await request('START',{settings:{width,maxHeight,startNumber,padding,scope:$('scope').value,segmentation:$('segmentation').value,reviewSections:$('review').value==='on',format:$('format').value,session,destinationId:captureDestination?.id||null}});await refresh();window.close();}
+  try {await chrome.storage.local.set({[prefsKey]:Object.fromEntries(fields.map(id=>[id,$(id).value]))});const {captureDestination}=await chrome.storage.local.get('captureDestination');await request('START',{settings:{width,maxHeight,startNumber,padding,scope:$('scope').value,rangeStart,rangeEnd,segmentation:$('segmentation').value,reviewSections:$('review').value==='on',format:$('format').value,pdfLayout:$('pdfLayout').value,session,destinationId:captureDestination?.id||null}});await refresh();window.close();}
   catch(error) {await refresh();$('message').textContent=error.message;}
 });
 $('cancelBtn').addEventListener('click',async()=>{try{await request('CANCEL');}catch(error){$('message').textContent=error.message;}});
 $('settings').addEventListener('change',()=>savePreferences().catch(error=>{$('message').textContent=error.message;}));
-$('presetBtn').addEventListener('click',async()=>{try{$('width').value='1100';$('height').value='1350';$('padding').value='24';$('segmentation').value='sections';await savePreferences();}catch(error){$('message').textContent=error.message;}});
+const showRange=()=>{
+  const enabled=$('scope').value==='range';
+  $('rangeFields').hidden=!enabled;
+  $('rangeStart').disabled=!enabled;
+  $('rangeEnd').disabled=!enabled;
+};
+$('scope').addEventListener('change',showRange);
+$('format').addEventListener('change',()=>{void refresh().catch(error=>{$('message').textContent=error.message;});});
+$('pdfLayout').addEventListener('change',()=>{
+  if($('pdfLayout').value==='a4') {$('width').value='800';$('height').value='1130';$('padding').value='24';}
+  void savePreferences().catch(error=>{$('message').textContent=error.message;});
+});
+$('presetBtn').addEventListener('click',async()=>{try{$('width').value='1100';$('height').value='1350';$('padding').value='24';$('segmentation').value='sections';$('pdfLayout').value='screen';await savePreferences();}catch(error){$('message').textContent=error.message;}});
 $('exportBtn').addEventListener('click',async()=>{try{const result=await request('EXPORT_MANIFEST');$('message').textContent=result.completed?'Manifest saved in session folder.':'Manifest download requested. Check Downloads for completion.';}catch(error){$('message').textContent=error.message;}});
 $('chooseFolderBtn').addEventListener('click',async()=>{try{await request('CHOOSE_FOLDER');window.close();}catch(error){$('message').textContent=error.message;}});
 $('showOutputBtn').addEventListener('click',async()=>{try{await request('SHOW_OUTPUT');}catch(error){$('message').textContent=error.message;}});
 $('downloadsBtn').addEventListener('click',async()=>{try{await request('SHOW_DOWNLOADS');}catch(error){$('message').textContent=error.message;}});
+$('rebuildPdfBtn').addEventListener('click',async()=>{try{await request('OPEN_PDF_BUILDER');window.close();}catch(error){$('message').textContent=error.message;}});
 // Inspect only structural metadata, not conversation text, HTML, IDs or URLs.
 function inspectPageStructure() {
   const selector='.markdown,[class*="prose"],[data-message-content]';
@@ -79,4 +110,4 @@ $('diagnosticsBtn').addEventListener('click',async()=>{
 $('copyDiagnosticsBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('diagnosticsOutput').value);$('message').textContent='Diagnostics copied.';}catch{$('diagnosticsOutput').focus();$('diagnosticsOutput').select();$('message').textContent='Press Ctrl+C to copy the selected report.';}});
 $('promptBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(sectionPrompt);$('message').textContent='Section prompt copied.';}catch(error){$('message').textContent=error.message;}});
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&(changes[statusKey]||changes.captureDestination))refresh();});
-restorePreferences().then(refresh).catch(error=>{$('message').textContent=error.message;});
+restorePreferences().then(()=>{showRange();return refresh();}).catch(error=>{$('message').textContent=error.message;});

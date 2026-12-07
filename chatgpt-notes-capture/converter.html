@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"><title>Notes Capture · Rebuild PDF</title></head>
+<body class="converter-page"><main>
+  <h1>Rebuild PDF from PNG pages</h1>
+  <p class="subtitle">Use previously saved images when a PDF export failed or you need a new document layout. Files stay on this device.</p>
+  <label>PNG pages (1.png, 2.png, …)<input id="pngFiles" type="file" accept="image/png" multiple></label>
+  <label>PDF layout<select id="layout"><option value="screen">Screen notes</option><option value="a4">Print A4 with margins</option></select></label>
+  <button id="buildPdf" type="button">Build PDF</button>
+  <div class="status" role="status" aria-live="polite"><strong id="builderState">Ready</strong><span id="builderMessage">Select all PNG pages from one session. Pages are ordered by their numeric filenames.</span><progress id="builderProgress" max="1" value="0" aria-label="Pages converted"></progress></div>
+  <a id="downloadPdf" class="download-link" href="#" download="notes.pdf" hidden>Save notes.pdf</a>
+  <p class="help">Only numbered PNG files are accepted. Multiple sessions should be exported separately. The output is an image-based PDF.</p>
+</main><script src="pdf.js"></script><script src="converter.js"></script></body></html>

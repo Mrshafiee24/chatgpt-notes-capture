@@ -4,6 +4,7 @@ if (globalThis.chrome?.runtime?.onMessage && globalThis.chrome?.runtime?.id && t
 importScripts("output.js");
 
 const STATUS_KEY = "captureStatus";
+const HISTORY_KEY = "captureHistory";
 const ACTIVE = new Set(["Preparing", "Capturing", "Saving", "Paused", "Cancelling"]);
 // In-memory epoch invalidates a screenshot even if the user switches away
 // and back before captureVisibleTab resolves.
@@ -22,6 +23,18 @@ function transaction(fn) {
 async function readStatus() { return (await chrome.storage.local.get(STATUS_KEY))[STATUS_KEY] || {}; }
 async function writeStatus(state) {
   await chrome.storage.local.set({[STATUS_KEY]: {...state, updatedAt: new Date().toISOString()}});
+}
+async function rememberSession(state) {
+  if(!state?.jobId || !["Completed","Failed","Cancelled"].includes(state.phase)) return;
+  return transaction(async()=>{
+    const stored=await chrome.storage.local.get(HISTORY_KEY);
+    const history=Array.isArray(stored[HISTORY_KEY])?stored[HISTORY_KEY]:[];
+    const record={jobId:state.jobId,session:state.session,phase:state.phase,count:state.count||0,
+      format:state.settings?.format||"png",destinationId:state.destinationId||null,
+      downloadId:state.pdf?.downloadId??state.files?.at(-1)?.downloadId??null,
+      finishedAt:state.updatedAt||new Date().toISOString()};
+    await chrome.storage.local.set({[HISTORY_KEY]:[record,...history.filter(item=>item.jobId!==state.jobId)].slice(0,8)});
+  });
 }
 async function updateJob(id, fn) {
   return transaction(async () => {
@@ -60,10 +73,12 @@ async function checkReady(state) {
   return {ready:true};
 }
 async function terminate(id, phase, message) {
-  return updateJob(id, state => ({...state, phase: state.phase === "Cancelling" ? "Cancelled" : phase, message}));
+  const updated=await updateJob(id, state => ({...state, phase: state.phase === "Cancelling" ? "Cancelled" : phase, message}));
+  await rememberSession(updated).catch(()=>{});
+  return updated;
 }
 function validSettings(s) {
-  return s && ["all","last"].includes(s.scope) && (!s.format || ["png","pdf","both"].includes(s.format)) && Number.isInteger(s.width) && s.width >= 500 && s.width <= 2200 && Number.isInteger(s.maxHeight) && s.maxHeight >= 300 && s.maxHeight <= 5000 && Number.isInteger(s.startNumber) && s.startNumber >= 1 && s.startNumber <= 999999 && typeof s.session === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(s.session);
+  return s && ["all","last","range"].includes(s.scope) && (s.scope!=="range" || (Number.isInteger(s.rangeStart) && Number.isInteger(s.rangeEnd) && s.rangeStart>=1 && s.rangeEnd>=s.rangeStart && s.rangeEnd<=10000)) && (!s.format || ["png","pdf","both"].includes(s.format)) && (!s.pdfLayout || ["screen","a4"].includes(s.pdfLayout)) && Number.isInteger(s.width) && s.width >= 500 && s.width <= 2200 && Number.isInteger(s.maxHeight) && s.maxHeight >= 300 && s.maxHeight <= 5000 && Number.isInteger(s.startNumber) && s.startNumber >= 1 && s.startNumber <= 999999 && typeof s.session === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(s.session);
 }
 function pageDetails(message,number) {
   return {number,width:Number.isInteger(message.width)?message.width:null,height:Number.isInteger(message.height)?message.height:null,reply:Number.isInteger(message.reply)?message.reply:null,page:Number.isInteger(message.page)?message.page:null,forcedSplit:message.forcedSplit===true};
@@ -102,7 +117,7 @@ async function start(settings) {
   const jobId = crypto.randomUUID();
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
-    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfSaved:false, completedReplies:0, message:"Starting capture"});
+    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfSaved:false, completedReplies:0, message:"Starting capture"});
   });
   try {
     if(destination) await notesOutput.sessionDirectory(destination.id,settings.session,true);
@@ -124,15 +139,32 @@ async function start(settings) {
   }
 }
 async function handle(message, sender) {
-  if (["START","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","CHOOSE_FOLDER","SHOW_OUTPUT"].includes(message.type)) {
+  if (["START","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","CHOOSE_FOLDER","SHOW_OUTPUT","OPEN_PDF_BUILDER","SHOW_HISTORY_OUTPUT"].includes(message.type)) {
     if (sender.tab || sender.id !== chrome.runtime.id) throw new Error("Untrusted control request");
     if (message.type === "START") return start(message.settings);
     if (message.type === "GET_STATUS") return {state:await readStatus()};
     if (message.type === "CHOOSE_FOLDER") {await chrome.tabs.create({url:chrome.runtime.getURL("folder.html")});return {ok:true};}
+    if (message.type === "OPEN_PDF_BUILDER") {await chrome.tabs.create({url:chrome.runtime.getURL("converter.html")});return {ok:true};}
+    if (message.type === "SHOW_HISTORY_OUTPUT") {
+      const {captureHistory:history=[]}=await chrome.storage.local.get(HISTORY_KEY);
+      const item=Array.isArray(history)?history.find(entry=>entry.jobId===message.jobId):null;
+      if(!item) throw new Error("Recent session is unavailable");
+      if(item.destinationId && notesOutput.validSession(item.session)) {
+        await chrome.tabs.create({url:chrome.runtime.getURL(`folder.html?session=${encodeURIComponent(item.session)}&destinationId=${encodeURIComponent(item.destinationId)}`)});
+        return {ok:true};
+      }
+      if(!Number.isInteger(item.downloadId)) throw new Error("This session has no available completed download");
+      await chrome.downloads.show(item.downloadId);
+      return {ok:true};
+    }
     if (message.type === "SHOW_OUTPUT") {
       const state=await readStatus();
-      if(state.destinationId) throw new Error("Open your selected folder in File Explorer, then open the session subfolder shown in the popup.");
-      const last=state.files?.at(-1) || state.pdf;
+      if(state.destinationId) {
+        if(!notesOutput.validSession(state.session)) throw new Error("No completed output session is available");
+        await chrome.tabs.create({url:chrome.runtime.getURL(`folder.html?session=${encodeURIComponent(state.session)}&destinationId=${encodeURIComponent(state.destinationId)}`)});
+        return {ok:true};
+      }
+      const last=state.pdf || state.files?.at(-1);
       if(!Number.isInteger(last?.downloadId)) throw new Error("No completed Chrome download is available yet.");
       await chrome.downloads.show(last.downloadId);return {ok:true};
     }
@@ -253,22 +285,23 @@ async function handle(message, sender) {
       }
     }
     case "SET_STATUS": {
-      const {phase,message:detail,totalReplies,loadedReplies,completedReplies} = message.status || {};
+      const {phase,message:detail,totalReplies,loadedReplies,completedReplies,currentReplyPages,currentReplyDone} = message.status || {};
       if (!["Capturing","Saving"].includes(phase)) throw new Error("Invalid progress phase");
       await updateJob(state.jobId,s=>{
         if (s.phase === "Cancelling") throw new Error("Cancelled");
-        return {...s,phase,message:String(detail || ""),...(Number.isInteger(totalReplies)&&totalReplies>0?{totalReplies}:{}),...(Number.isInteger(loadedReplies)&&loadedReplies>0?{loadedReplies}:{}),...(Number.isInteger(completedReplies)&&completedReplies>=0&&completedReplies<=(s.totalReplies||0)?{completedReplies}:{})};
+        return {...s,phase,message:String(detail || ""),...(Number.isInteger(totalReplies)&&totalReplies>0?{totalReplies}:{}),...(Number.isInteger(loadedReplies)&&loadedReplies>0?{loadedReplies}:{}),...(Number.isInteger(completedReplies)&&completedReplies>=0&&completedReplies<=(s.totalReplies||0)?{completedReplies}:{}),...(Number.isInteger(currentReplyPages)&&currentReplyPages>=0&&currentReplyPages<=10000?{currentReplyPages}:{}),...(Number.isInteger(currentReplyDone)&&currentReplyDone>=0&&currentReplyDone<=(Number.isInteger(currentReplyPages)?currentReplyPages:(s.currentReplyPages||0))?{currentReplyDone}:{})};
       });
       return {ok:true};
     }
     case "JOB_FINISHED": {
       const {phase,count,message:detail} = message.result || {};
       if (!["Completed","Failed","Cancelled"].includes(phase)) throw new Error("Invalid terminal phase");
-      await updateJob(state.jobId,s=>{
+      const finished=await updateJob(state.jobId,s=>{
         const incomplete=s.downloadPending || s.pdfPending || count!==s.count || s.count<1 || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
         const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && incomplete ? "Failed" : phase;
         return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Output count or PDF completion mismatch" : String(detail || finalPhase)};
       });
+      await rememberSession(finished).catch(()=>{});
       return {ok:true};
     }
     default: throw new Error("Unknown message type");

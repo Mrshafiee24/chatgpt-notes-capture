@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Prevent silent vertical cropping from collapsed margins or child overflow; fail explicitly if content extends past measured capture boundaries.
+- Preserve computed pseudo-element content, Markdown checklist state and intended image crops; composite translucent backgrounds onto opaque page colors.
+- Simplify the capture popup: one primary action and advanced settings hidden by default. Add print-ready A4 PDF layout and an A4 capture preset.
+- Select a bounded range of loaded assistant replies, track progress within each reply and browse up to eight recent session results locally.
+- Expose saved files from an authorized folder in the extension and freeze CSS animations where possible; reject unsupported animated GIF/SVG or visible video content explicitly.
+- Build PDF images from 64-row strips to reduce peak processing memory. Add a local PNG-to-PDF recovery page for previously saved, numbered images.
+- Refuse PDF recovery when selected PNG filenames have missing or duplicate page numbers, rather than silently producing incomplete notes.
+- Add Chrome regressions for rendering edge cases, compact UI, true A4 geometry and PDF recovery.
+- Verify a 20-page synthetic PDF build in installed Chrome; live large-conversation stress tests are still required.
+- Support explicitly named development ZIP archives; keep versioned publishing gated on a tag and verified release readiness.
 - Add selectable PNG, PDF, and PNG + PDF outputs to the capture popup.
 - Generate one ordered `notes.pdf` directly from rendered page canvases using lossless RGB compression, including Persian RTL, formulas, and images as pixels.
 - Preserve native Chrome screenshot detail in PDF pages up to 2x CSS resolution (subject to a 12 MP/page memory guard), without changing PNG dimensions or printed PDF page size.

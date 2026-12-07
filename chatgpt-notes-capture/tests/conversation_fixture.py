@@ -22,8 +22,10 @@ with sync_playwright() as pw:
           const main=document.querySelector('main');
           const entries=api.discover();
           const checks={ids:entries.map(x=>x.id),last:api.select(entries,'last')[0].id,
-            outer:entries[0].content.className,all:api.select(entries,'all').length};
+            outer:entries[0].content.className,all:api.select(entries,'all').length,
+            range:api.select(entries,'range',{start:2,end:2})[0].id};
           const reject=fn=>{try{fn();return false;}catch{return true;}};
+          checks.invalidRange=reject(()=>api.select(entries,'range',{start:1,end:3}));
           const extra=document.createElement('div');extra.dataset.messageAuthorRole='assistant';extra.dataset.messageId='c';main.append(extra);
           checks.missingLast=reject(()=>api.select(api.discover(),'last'));
           checks.missingAll=reject(()=>api.select(api.discover(),'all'));
@@ -49,7 +51,7 @@ with sync_playwright() as pw:
           checks.cancelled=cancelled;
           return checks;
         }''')
-        expected = {'ids':['a','b'],'last':'b','outer':'markdown','all':2,'missingLast':True,'missingAll':True,'multipleBlocks':True,'streaming':True,'streamingTimeout':True,'stable':True,'loaded':2,'mutation':True,'scopeChange':True,'detached':True,'cancelled':True}
+        expected = {'ids':['a','b'],'last':'b','outer':'markdown','all':2,'range':'b','invalidRange':True,'missingLast':True,'missingAll':True,'multipleBlocks':True,'streaming':True,'streamingTimeout':True,'stable':True,'loaded':2,'mutation':True,'scopeChange':True,'detached':True,'cancelled':True}
         assert result == expected, result
         print('Chrome conversation fixture passed:', result)
         # Regression: the first main landmark need not contain the conversation.

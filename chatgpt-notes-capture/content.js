@@ -55,6 +55,9 @@
     overlay.style.setProperty('background',background,'important');
     frame.style.setProperty('background',background,'important');
     content.style.cssText += `;box-sizing:border-box!important;width:${width}px!important;max-width:none!important;margin:0!important;padding:0 ${padding}px!important;overflow:visible!important;position:relative!important;`;
+    // A block formatting context contains the first child's top margin;
+    // otherwise its ink can begin below y=0 but root.height omits the margin.
+    if(getComputedStyle(source).display==='block') content.style.setProperty('display','flow-root','important');
     frame.append(content);
     overlay.append(frame);
     document.documentElement.append(overlay);
@@ -90,6 +93,7 @@
     const {overlay, content, background} = setupOverlay(source, settings.width, viewportH,padding);
     try {
       await notesRender.waitForAssets(content);
+      notesRender.freezeAnimations?.(content);
       notesRender.assertNoOverflow(content);
       const height = Math.ceil(content.getBoundingClientRect().height);
       if (height <= 0 || height > 250000) throw new Error('Reply height is invalid or exceeds the 250,000 CSS-pixel safety limit');
@@ -100,6 +104,7 @@
         plans=await reviewPlans(overlay,plans,content,background,padding,replyNumber);
         assertViewport();
       }
+      await rpc('SET_STATUS',{status:{phase:'Capturing',currentReplyPages:plans.length,currentReplyDone:0,message:`Reply ${replyNumber}: ${plans.length} page(s) selected`}});
       // Retain one viewport tile and one output canvas at a time.
       let scale = null;
       let tile = null;
@@ -128,7 +133,7 @@
         return tile;
       }
       const results = [];
-      for (const plan of plans) {
+      for (const [pageIndex,plan] of plans.entries()) {
         await waitVisible();
         const pageHeight = plan.end - plan.start + 2*padding;
         await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Capturing page ${sequence}`}});
@@ -182,7 +187,7 @@
         }
         results.push({number: sequence, height: pageHeight, forcedSplit: plan.forced});
         sequence += 1;
-        await setProgress(sequence - settings.startNumber, plan.forced);
+        await setProgress(sequence - settings.startNumber, plan.forced,pageIndex+1,plans.length);
       }
       return {sequence, results};
     } finally {overlay.remove();}
@@ -206,21 +211,22 @@
   }
   async function run(settings) {
     const format=settings.format||'png';
-    const pdfWriter=format==='png'?null:new notesPdf.Writer();
-    const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');});
-    const verify = () => notesConversation.assertUnchanged(selected,settings.scope);
+    const pdfWriter=format==='png'?null:new notesPdf.Writer({layout:settings.pdfLayout||'screen'});
+    const range=settings.scope==='range'?{start:settings.rangeStart,end:settings.rangeEnd}:null;
+    const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');},undefined,undefined,range);
+    const verify = () => notesConversation.assertUnchanged(selected,settings.scope,range);
     let number = settings.startNumber;
     let forcedSplits = 0;
     await rpc('SET_STATUS', {status: {phase:'Capturing', count:0, totalReplies:selected.length,loadedReplies:loaded, message:`Capturing ${selected.length} of ${loaded} loaded replies; full conversation coverage unknown`}});
     for (let i=0; i<selected.length; i++) {
       if (cancelled) throw new Error('Cancelled');
       verify();
-      const result = await captureReply(selected[i].content, settings, number, async (count, forced) => {
+      const result = await captureReply(selected[i].content, settings, number, async (count, forced, completedPages, totalPages) => {
         if (forced) forcedSplits++;
-        await rpc('SET_STATUS', {status:{phase:'Saving', count, message:`${format==='pdf'?'Captured':'Saved'} ${count} page(s); reply ${i+1}/${selected.length}`}});
+        await rpc('SET_STATUS', {status:{phase:'Saving',currentReplyDone:completedPages,currentReplyPages:totalPages,message:`${format==='pdf'?'Captured':'Saved'} ${count} page(s); reply ${i+1}/${selected.length}`}});
       },verify,i+1,pdfWriter);
       number = result.sequence;
-      await rpc('SET_STATUS',{status:{phase:'Capturing',completedReplies:i+1,message:`Finished reply ${i+1}/${selected.length}`}});
+      await rpc('SET_STATUS',{status:{phase:'Capturing',completedReplies:i+1,currentReplyDone:0,currentReplyPages:0,message:`Finished reply ${i+1}/${selected.length}`}});
     }
     verify();
     if(pdfWriter) {
@@ -234,7 +240,7 @@
     if (message.type !== 'START_CAPTURE') return;
     if (running) {sendResponse({error:'Capture already active'});return;}
     const settings = message.settings;
-    if (!settings || !['all','last'].includes(settings.scope) || !Number.isInteger(settings.width) || settings.width < 500 || settings.width > 2200 || !Number.isInteger(settings.maxHeight) || settings.maxHeight < 300 || settings.maxHeight > 5000 || !Number.isInteger(settings.startNumber) || settings.startNumber < 1 || settings.startNumber > 999999 || !/^[a-zA-Z0-9_-]+$/.test(settings.session)) {
+    if (!settings || !['all','last','range'].includes(settings.scope) || (settings.scope==='range' && (!Number.isInteger(settings.rangeStart) || !Number.isInteger(settings.rangeEnd) || settings.rangeStart<1 || settings.rangeEnd<settings.rangeStart || settings.rangeEnd>10000)) || !Number.isInteger(settings.width) || settings.width < 500 || settings.width > 2200 || !Number.isInteger(settings.maxHeight) || settings.maxHeight < 300 || settings.maxHeight > 5000 || !Number.isInteger(settings.startNumber) || settings.startNumber < 1 || settings.startNumber > 999999 || !/^[a-zA-Z0-9_-]+$/.test(settings.session)) {
       sendResponse({error:'Invalid capture settings'});return;
     }
     if (typeof message.jobId !== 'string') {sendResponse({error:'Missing job ID'});return;}

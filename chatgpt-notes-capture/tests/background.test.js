@@ -17,27 +17,52 @@ function fixture() {
   let downloadCalls = 0;
   let activated, focusChanged, captureHook=()=>{};
   const requests=[];
+  const opened=[],shown=[];
   const event = () => ({addListener(){}});
   const chrome = {
-    runtime:{id:'ext',onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},
+    runtime:{id:'ext',getURL:path=>`chrome-extension://ext/${path}`,onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},
     storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){Object.assign(storage,structuredClone(value));}}},
-    tabs:{async query(){return [tab];},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
+    tabs:{async query(){return [tab];},async create(options){opened.push(options.url);return {id:2};},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
     windows:{async get(){return {focused};},onFocusChanged:{addListener(fn){focusChanged=fn;}}},
     scripting:{async executeScript(){return [{documentId:'doc'}];}},
-    downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async cancel(){}},
+    downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async show(id){shown.push(id);},async cancel(){}},
   };
-  const boot=()=>vm.runInNewContext(code,{chrome,crypto:webcrypto,setTimeout,Date,console,importScripts:()=>{}});
+  const boot=()=>vm.runInNewContext(code,{chrome,crypto:webcrypto,setTimeout,Date,console,
+    notesOutput:{validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value)},importScripts:()=>{}});
   boot();
   const call=(message,from={id:'ext'})=>new Promise(resolve=>listener(message,from,resolve));
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,job,save,boot,sender,requests,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  return {call,status,history:()=>storage.captureHistory,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
   f.boot();assert.equal((await f.save()).downloadId,10);assert.equal(f.status().count,1);
   await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});assert.equal(f.status().phase,'Completed');
+});
+test('finished jobs appear in local history without storing conversation addresses',async()=>{
+  const f=fixture();await f.call({type:'START',settings});await f.save();
+  const id=f.status().jobId;
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.history().length,1);
+  assert.equal(f.history()[0].phase,'Completed');
+  assert.ok(!JSON.stringify(f.history()).includes('chatgpt.com'));
+  assert.equal((await f.call({type:'SHOW_HISTORY_OUTPUT',jobId:id})).ok,true);
+  assert.deepEqual(f.shown,[10]);
+  assert.match((await f.call({type:'SHOW_HISTORY_OUTPUT',jobId:'absent'})).error,/unavailable/);
+});
+test('opening a chosen-folder session keeps its original destination',async()=>{
+  const f=fixture();await f.call({type:'START',settings});await f.save();
+  const previousFolder='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  f.status().destinationId=previousFolder;
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal((await f.call({type:'SHOW_OUTPUT'})).ok,true);
+  assert.equal((await f.call({type:'SHOW_HISTORY_OUTPUT',jobId:f.status().jobId})).ok,true);
+  assert.equal(f.opened.length,2);
+  for(const url of f.opened) {
+    assert.match(url,/folder\.html\?session=test&destinationId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/);
+  }
 });
 test('interrupted download is never counted or reported completed',async()=>{
   const f=fixture();await f.call({type:'START',settings});f.setState('interrupted');
@@ -102,9 +127,26 @@ test('selected pages are numbered consecutively and manifest excludes private id
   assert.equal(manifest.imageCount,2);assert.equal(manifest.coverage.fullConversationVerified,false);
   assert.ok(!JSON.stringify(manifest).includes('chatgpt.com'));assert.ok(!('downloadId' in manifest.files[0]));
 });
+test('progress tracks pages within a long reply without false completion',async()=>{
+  const f=fixture();await f.call({type:'START',settings});
+  await f.job('SET_STATUS',{status:{phase:'Capturing',totalReplies:2,loadedReplies:2,currentReplyPages:5,currentReplyDone:0}});
+  await f.job('SET_STATUS',{status:{phase:'Saving',currentReplyPages:5,currentReplyDone:3}});
+  assert.equal(f.status().completedReplies,0);
+  assert.equal(f.status().currentReplyDone,3);
+  assert.equal(f.status().currentReplyPages,5);
+  await f.job('SET_STATUS',{status:{phase:'Capturing',completedReplies:1,currentReplyPages:0,currentReplyDone:0}});
+  assert.equal(f.status().completedReplies,1);
+});
 test('invalid numbering and padding are rejected',async()=>{
   const f=fixture();assert.match((await f.call({type:'START',settings:{...settings,startNumber:2}})).error,/start at 1/);
   assert.match((await f.call({type:'START',settings:{...settings,padding:99}})).error,/padding/);
+});
+test('capture range bounds are validated before starting',async()=>{
+  const f=fixture();
+  assert.match((await f.call({type:'START',settings:{...settings,scope:'range',rangeStart:3,rangeEnd:2}})).error,/Invalid capture settings/);
+  assert.equal((await f.call({type:'START',settings:{...settings,scope:'range',rangeStart:1,rangeEnd:2}})).ok,true);
+  assert.equal(f.status().settings.rangeStart,1);
+  assert.equal(f.status().settings.rangeEnd,2);
 });
 test('PDF-only capture registers ordered pages and saves one PDF before completion',async()=>{
   const f=fixture();

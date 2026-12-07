@@ -10,7 +10,7 @@ const {Writer,pagePixelScale}=context.notesPdf;
 
 function canvas(width,height,rgb) {
   const rgba=Uint8ClampedArray.from(Array.from({length:width*height},()=>[...rgb,255]).flat());
-  return {width,height,getContext(type){assert.equal(type,'2d');return {getImageData(){return {data:rgba};}};}};
+  return {width,height,getContext(type){assert.equal(type,'2d');return {getImageData(x,y,w,h){return {data:rgba.slice(y*width*4,(y+h)*width*4)};}};}};
 }
 
 test('PDF pages retain ordered lossless RGB pixels and page dimensions',async()=>{
@@ -53,4 +53,26 @@ test('high-density PDF preserves source pixels while keeping CSS-sized page geom
   const pdf=Buffer.from(writer.toBytes()).toString('latin1');
   assert.match(pdf,/\/MediaBox \[0 0 1\.50 0\.75\]/);
   assert.match(pdf,/\/Subtype \/Image \/Width 4 \/Height 2/);
+});
+test('A4 uses real page size and fits the entire image into margins',async()=>{
+  const writer=new Writer({layout:'a4'});
+  await writer.addCanvas(canvas(4,4,[20,30,40]),2,2);
+  const pdf=Buffer.from(writer.toBytes()).toString('latin1');
+  assert.match(pdf,/\/MediaBox \[0 0 595\.28 841\.89\]/);
+  assert.match(pdf,/\/Im0 Do/);
+  assert.throws(()=>new Writer({layout:'not-a-page'}),/Unsupported PDF layout/);
+});
+test('compression streams long pages in bounded image strips',async()=>{
+  const writer=new Writer();
+  const tall=canvas(2,130,[17,89,201]);
+  const calls=[];
+  const original=tall.getContext;
+  tall.getContext=function(type){const context=original.call(this,type);const getter=context.getImageData;context.getImageData=(x,y,w,h)=>{calls.push([y,h]);return getter(x,y,w,h);};return context;};
+  await writer.addCanvas(tall);
+  assert.deepEqual(calls,[[0,64],[64,64],[128,2]]);
+  const bytes=writer.toBytes(),pdf=Buffer.from(bytes).toString('latin1');
+  const match=/\/Subtype \/Image[^]*?\/Length (\d+) >>\nstream\n/.exec(pdf);
+  const start=match.index+match[0].length;
+  const decoded=inflateSync(Buffer.from(bytes.subarray(start,start+Number(match[1]))));
+  assert.equal(decoded.length,130*(1+2*3));
 });

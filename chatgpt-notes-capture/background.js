@@ -4,6 +4,7 @@ if (globalThis.chrome?.runtime?.onMessage && globalThis.chrome?.runtime?.id && t
 importScripts("output.js");
 
 const STATUS_KEY = "captureStatus";
+const DESTINATION_KEY = "captureDestination";
 const HISTORY_KEY = "captureHistory";
 const WATCHDOG_ALARM = "notesCaptureStallCheck";
 const WATCHDOG_STALE_MS = 15 * 60 * 1000;
@@ -153,13 +154,23 @@ async function start(settings) {
   if(![0,16,24,32].includes(padding)) throw new Error("Invalid page padding");
   if(settings.segmentation && !["sections","height"].includes(settings.segmentation)) throw new Error("Invalid segmentation mode");
   const format=settings.format||"png";
-  const destination=settings.destinationId?{id:settings.destinationId}:null;
-  if(destination) await notesOutput.directory(destination.id);
+  const requestedDestinationId=settings.destinationId||null;
+  if(requestedDestinationId && !notesOutput.validFolderId(requestedDestinationId)) throw new Error("Invalid save folder identifier");
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
   if (!tab?.id || !allowed(tab.url)) throw new Error("Open a chatgpt.com conversation in the active tab");
   const jobId = crypto.randomUUID();
+  let destination=null;
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
+    const stored=(await chrome.storage.local.get(DESTINATION_KEY))[DESTINATION_KEY];
+    const configuredId=stored?.id||null;
+    if(configuredId!==requestedDestinationId) throw new Error("Save destination changed. Reopen the popup and try again.");
+    if(configuredId) {
+      // Check permission while holding the same transaction lock used by
+      // SET_DESTINATION. A concurrent change cannot redirect an active job.
+      await notesOutput.directory(configuredId);
+      destination={id:configuredId};
+    }
     await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",structured:settings.structured||"none",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfParts:[], pdfSaved:false, mdSaved:false, completedReplies:0, message:"Starting capture"});
   });
   try {
@@ -182,10 +193,28 @@ async function start(settings) {
     throw error;
   }
 }
+async function setDestination(message) {
+  return transaction(async()=>{
+    if(ACTIVE.has((await readStatus()).phase)) throw new Error("Finish the active capture before changing its destination.");
+    const current=(await chrome.storage.local.get(DESTINATION_KEY))[DESTINATION_KEY];
+    if((current?.id||null)!==message.expectedId) throw new Error("Save destination changed in another window. Reopen the popup and try again.");
+    if(message.destination===null) {
+      await chrome.storage.local.remove(DESTINATION_KEY);
+      return {ok:true};
+    }
+    const next=message.destination;
+    if(!notesOutput.validFolderId(next?.id) || typeof next.name!=="string" || !next.name || next.name.length>255) throw new Error("Invalid save folder selection");
+    const handle=await notesOutput.directory(next.id);
+    if(handle.kind!=="directory" || handle.name!==next.name) throw new Error("Save folder identity mismatch. Choose the folder again.");
+    await chrome.storage.local.set({[DESTINATION_KEY]:{id:next.id,name:handle.name}});
+    return {ok:true};
+  });
+}
 async function handle(message, sender) {
-  if (["START","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","SHOW_OUTPUT","OPEN_PDF_BUILDER","SHOW_HISTORY_OUTPUT"].includes(message.type)) {
+  if (["START","SET_DESTINATION","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","SHOW_OUTPUT","OPEN_PDF_BUILDER","SHOW_HISTORY_OUTPUT"].includes(message.type)) {
     if (sender.tab || sender.id !== chrome.runtime.id) throw new Error("Untrusted control request");
     if (message.type === "START") return start(message.settings);
+    if (message.type === "SET_DESTINATION") return setDestination(message);
     if (message.type === "GET_STATUS") return {state:await readStatus()};
     if (message.type === "OPEN_PDF_BUILDER") {await chrome.tabs.create({url:chrome.runtime.getURL("converter.html")});return {ok:true};}
     if (message.type === "SHOW_HISTORY_OUTPUT") {

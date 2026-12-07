@@ -14,8 +14,37 @@ BOOTSTRAP = r"""
 window.__storage = {};
 window.__calls = [];
 window.__listeners = [];
+window.__failDestinationWrite = false;
 window.chrome = {
-  runtime: {async sendMessage(message) {window.__calls.push(message);return {ok:true};}},
+  runtime: {async sendMessage(message) {
+    window.__calls.push(message);
+    if(message.type==='SET_DESTINATION') {
+      if(['Preparing','Capturing','Saving','Paused','Cancelling'].includes(window.__storage.captureStatus?.phase))
+        return {error:'Finish the active capture before changing its destination.'};
+      if((window.__storage.captureDestination?.id||null)!==message.expectedId)
+        return {error:'Save destination changed in another window.'};
+      if(window.__failDestinationWrite) return {error:'Simulated storage write failure'};
+      if(message.destination) {
+        const handle=await notesOutput.lookup(message.destination.id);
+        if(!handle || handle.name!==message.destination.name ||
+          await handle.queryPermission({mode:'readwrite'})!=='granted') return {error:'Folder permission is missing'};
+        await window.chrome.storage.local.set({captureDestination:message.destination});
+      } else {
+        await window.chrome.storage.local.remove('captureDestination');
+      }
+    }
+    if(message.type==='START') {
+      if((window.__storage.captureDestination?.id||null)!==(message.settings.destinationId||null))
+        return {error:'Save destination changed'};
+      if(message.settings.destinationId) {
+        const handle=await notesOutput.lookup(message.settings.destinationId);
+        if(!handle || await handle.queryPermission({mode:'readwrite'})!=='granted')
+          return {error:'Folder permission is missing'};
+      }
+      await window.chrome.storage.local.set({captureStatus:{phase:'Preparing',destinationId:message.settings.destinationId||null}});
+    }
+    return {ok:true};
+  }},
   storage: {
     local: {
       async get(key) {
@@ -40,18 +69,18 @@ window.chrome = {
 CHECKS = r"""async () => {
   const wait=()=>new Promise(resolve=>setTimeout(resolve,30));
   const uuid='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
-  let pickerCalls=0,requestCalls=0,queryCalls=0,permission='granted';
-  const originalUUID=crypto.randomUUID;
+  let pickerCalls=0,requestCalls=0,queryCalls=0,permission='granted',approve=true;
   const handle={kind:'directory',name:'University Notes',
     async queryPermission(){queryCalls++;return permission;},
-    async requestPermission(){requestCalls++;permission='granted';return permission;},
+    async requestPermission(){requestCalls++;if(approve) permission='granted';return permission;},
     async isSameEntry(other){return other===handle;}
   };
   const handles=new Map();
   notesOutput.remember=async(id,value)=>handles.set(id,value);
   notesOutput.lookup=async id=>handles.get(id)||null;
   window.showDirectoryPicker=async()=>{pickerCalls++;return handle;};
-  // The actual user gesture is supplied by Playwright's click on this button.
+  // These synthetic clicks exercise the handler logic; a separate Playwright
+  // click below checks real transient user activation in Chrome.
   document.querySelector('#chooseFolderBtn').click();
   await wait();
   const chosen=window.__storage.captureDestination;
@@ -75,6 +104,18 @@ CHECKS = r"""async () => {
   if(!document.querySelector('#destinationLabel').textContent.includes('Access denied'))
     throw Error('Denied access was not disclosed');
   if(!document.querySelector('#startBtn').disabled) throw Error('Start allowed with denied access');
+  approve=false;
+  document.querySelector('#allowFolderBtn').click();
+  await wait();
+  if(requestCalls!==2 || !document.querySelector('#startBtn').disabled ||
+     window.__storage.captureDestination.id!==chosen.id)
+    throw Error('Refused permission request changed the destination');
+  approve=true;
+  const startsBefore=window.__calls.filter(x=>x.type==='START').length;
+  document.querySelector('#settings').dispatchEvent(new Event('submit',{cancelable:true}));
+  await wait();
+  if(window.__calls.filter(x=>x.type==='START').length!==startsBefore)
+    throw Error('Denied access launched a capture');
   const savedHandle=handles.get(chosen.id);
   handles.delete(chosen.id);
   await refreshDestination();
@@ -94,6 +135,45 @@ CHECKS = r"""async () => {
   await wait();
   if(window.__storage.captureDestination.id!==chosen.id)
     throw Error('Selecting the same folder generated a new destination ID');
+  notesOutput.remember=async()=>{throw Error('Simulated IndexedDB failure');};
+  const oldDestination=window.__storage.captureDestination;
+  const alternate={kind:'directory',name:'Alternative',async queryPermission(){return 'granted';}};
+  window.showDirectoryPicker=async()=>{pickerCalls++;return alternate;};
+  document.querySelector('#chooseFolderBtn').click();
+  await wait();
+  if(window.__storage.captureDestination.id!==oldDestination.id ||
+      !document.querySelector('#message').textContent.includes('IndexedDB'))
+    throw Error('IndexedDB failure altered destination');
+  notesOutput.remember=async(id,value)=>handles.set(id,value);
+  window.__failDestinationWrite=true;
+  document.querySelector('#chooseFolderBtn').click();
+  await wait();
+  if(window.__storage.captureDestination.id!==oldDestination.id ||
+      !document.querySelector('#message').textContent.includes('storage write failure'))
+    throw Error('Storage write failure altered destination');
+  window.__failDestinationWrite=false;
+  window.showDirectoryPicker=async()=>{pickerCalls++;return handle;};
+  // A stale picker selection must not overwrite another popup's change.
+  window.showDirectoryPicker=()=>{pickerCalls++;return new Promise(resolve=>{window.__finishPicker=resolve;});};
+  document.querySelector('#chooseFolderBtn').click();
+  await wait();
+  await chrome.storage.local.set({captureDestination:{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',name:'Other popup'}});
+  window.__finishPicker(alternate);
+  await wait();
+  if(window.__storage.captureDestination.name!=='Other popup' ||
+     !document.querySelector('#message').textContent.includes('another window'))
+    throw Error('Stale folder picker overwrote another popup');
+  await chrome.storage.local.set({captureDestination:oldDestination});
+  window.showDirectoryPicker=async()=>{pickerCalls++;return handle;};
+  await refreshDestination();
+  // The granted folder is used by START, without another permission prompt.
+  const beforeStart=window.__calls.filter(x=>x.type==='START').length;
+  document.querySelector('#settings').dispatchEvent(new Event('submit',{cancelable:true}));
+  await wait();
+  const launched=window.__calls.filter(x=>x.type==='START');
+  if(launched.length!==beforeStart+1 || launched.at(-1).settings.destinationId!==chosen.id ||
+     window.__storage.captureStatus.phase!=='Preparing' || requestCalls!==2)
+    throw Error('Capture did not start with the authorized destination');
   window.__storage.captureStatus={phase:'Capturing'};
   await refresh();
   if(!document.querySelector('#chooseFolderBtn').disabled || !document.querySelector('#useDownloadsBtn').disabled)
@@ -122,9 +202,40 @@ with sync_playwright() as pw:
         page = context.new_page()
         page.goto((ROOT / "popup.html").as_uri())
         checks = page.evaluate(CHECKS)
-        assert checks["pickerCalls"] == 3, checks
-        assert checks["requestCalls"] == 1, checks
+        assert checks["pickerCalls"] == 6, checks
+        assert checks["requestCalls"] == 2, checks
         assert checks["switchedToDownloads"] and not checks["openedFolderTab"], checks
         print("Chrome mocked popup folder workflow passed:", checks)
+
+        # Use the shipping output.js and Chrome's real IndexedDB (not a Map)
+        # to test its durable structured-clone store across popup reloads.
+        # This is a cloneable directory-shaped record, NOT a native handle or
+        # proof of persistent File System Access permission.
+        page.reload()
+        persisted = page.evaluate("""async () => {
+          const id='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+          await notesOutput.remember(id,{kind:'directory',name:'Persisted Notes'});
+          return (await notesOutput.lookup(id))?.name;
+        }""")
+        assert persisted == "Persisted Notes", persisted
+        page.reload()
+        persisted = page.evaluate("""async () =>
+          (await notesOutput.lookup('dddddddd-dddd-4ddd-8ddd-dddddddddddd'))?.name""")
+        assert persisted == "Persisted Notes", persisted
+        print("Chrome IndexedDB directory-shaped record survived popup reload (native handle not tested)")
+
+        # A Playwright user click, rather than programmatic element.click(),
+        # must preserve transient user activation at picker invocation.
+        page.evaluate("""() => {
+          window.showDirectoryPicker=()=>{
+            window.__pickerActivation=navigator.userActivation.isActive;
+            return Promise.reject(new DOMException('Cancelled','AbortError'));
+          };
+        }""")
+        page.locator("#moreActions summary").click()
+        page.locator("#chooseFolderBtn").click()
+        page.wait_for_function("window.__pickerActivation !== undefined")
+        assert page.evaluate("window.__pickerActivation") is True
+        print("Chrome click carried transient user activation into mocked picker")
     finally:
         browser.close()

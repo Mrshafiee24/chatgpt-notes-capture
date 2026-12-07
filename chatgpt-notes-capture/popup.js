@@ -12,8 +12,9 @@ let folderBusy=false;
 let selectedHandle=null;
 let selectedFolderId=null;
 let folderRefreshToken=0;
+let destinationLoaded=false;
 function updateFolderControls() {
-  const locked=captureActive || captureStarting || folderBusy;
+  const locked=captureActive || captureStarting || folderBusy || !destinationLoaded;
   $('chooseFolderBtn').disabled=locked;
   $('allowFolderBtn').disabled=locked;
   $('useDownloadsBtn').disabled=locked;
@@ -24,7 +25,21 @@ async function ensureNoActiveCapture() {
 }
 async function refreshDestination() {
   const token=++folderRefreshToken;
-  const {captureDestination}=await chrome.storage.local.get(destinationKey);
+  let captureDestination;
+  try {({captureDestination}=await chrome.storage.local.get(destinationKey));}
+  catch(error) {
+    if(token===folderRefreshToken) {
+      destinationLoaded=false;
+      selectedHandle=null;
+      selectedFolderId=null;
+      $('destinationLabel').textContent='Unable to load save destination. Reopen the popup.';
+      $('startBtn').disabled=true;
+      $('allowFolderBtn').hidden=true;
+      $('useDownloadsBtn').hidden=true;
+      updateFolderControls();
+    }
+    throw error;
+  }
   let handle=null,permission='none';
   if(captureDestination?.id) {
     try {
@@ -35,6 +50,7 @@ async function refreshDestination() {
   if(token!==folderRefreshToken) return;
   selectedHandle=handle;
   selectedFolderId=captureDestination?.id||null;
+  destinationLoaded=true;
   const name=captureDestination?.name||'Selected folder';
   const details={
     granted:`Selected folder: ${name} · Ready`,
@@ -44,7 +60,7 @@ async function refreshDestination() {
     error:`Selected folder: ${name} · Cannot check access; choose again`
   };
   $('destinationLabel').textContent=captureDestination?.id?(details[permission]||`Selected folder: ${name} · Access unavailable`):'Chrome downloads / ChatGPT_Notes';
-  $('allowFolderBtn').hidden=!(captureDestination?.id && handle && permission!=='granted');
+  $('allowFolderBtn').hidden=!(captureDestination?.id && handle && (permission==='prompt'||permission==='denied'));
   $('useDownloadsBtn').hidden=!captureDestination?.id;
   $('startBtn').disabled=captureActive || captureStarting || folderBusy || Boolean(captureDestination?.id && permission!=='granted');
   updateFolderControls();
@@ -103,7 +119,7 @@ async function refresh() {
 }
 $('settings').addEventListener('submit',async event => {
   event.preventDefault();
-  if(folderBusy || captureStarting || captureActive) return;
+  if(folderBusy || captureStarting || captureActive || !destinationLoaded) return;
   const width = Number($('width').value), maxHeight=Number($('height').value), startNumber=1,padding=Number($('padding').value);
   const folder = $('folder').value;
   const rangeStart=Number($('rangeStart').value),rangeEnd=Number($('rangeEnd').value);
@@ -122,9 +138,8 @@ $('settings').addEventListener('submit',async event => {
       if(!handle || await handle.queryPermission({mode:'readwrite'})!=='granted') throw new Error('Folder access is unavailable. Use Allow folder access or choose the folder again.');
     }
     await request('START',{settings:{width,maxHeight,startNumber,padding,scope:$('scope').value,rangeStart,rangeEnd,segmentation:$('segmentation').value,reviewSections:$('review').value==='on',format:$('format').value,pdfLayout:$('pdfLayout').value,structured:$('structured').value,session,destinationId:captureDestination?.id||null}});
-    await refresh();
     window.close();
-  } catch(error) {await refresh();$('message').textContent=error.message;}
+  } catch(error) {await refresh().catch(()=>{});$('message').textContent=error.message;}
   finally {captureStarting=false;await refreshDestination().catch(error=>{$('message').textContent=error.message;});}
 });
 $('cancelBtn').addEventListener('click',async()=>{try{await request('CANCEL');}catch(error){$('message').textContent=error.message;}});
@@ -144,7 +159,9 @@ $('pdfLayout').addEventListener('change',()=>{
 $('presetBtn').addEventListener('click',async()=>{try{$('width').value='1100';$('height').value='1350';$('padding').value='24';$('segmentation').value='sections';$('pdfLayout').value='screen';await savePreferences();}catch(error){$('message').textContent=error.message;}});
 $('exportBtn').addEventListener('click',async()=>{try{const result=await request('EXPORT_MANIFEST');$('message').textContent=result.completed?'Manifest saved in session folder.':'Manifest download requested. Check Downloads for completion.';}catch(error){$('message').textContent=error.message;}});
 $('chooseFolderBtn').addEventListener('click',async()=>{
-  if(folderBusy || captureActive || captureStarting) return;
+  if(folderBusy || captureActive || captureStarting || !destinationLoaded) return;
+  const expectedId=selectedFolderId;
+  const previous=selectedHandle;
   folderBusy=true;
   updateFolderControls();
   try {
@@ -153,12 +170,12 @@ $('chooseFolderBtn').addEventListener('click',async()=>{
     const handle=await window.showDirectoryPicker({mode:'readwrite',id:'notes-capture'});
     await ensureNoActiveCapture();
     if(handle?.kind!=='directory' || await handle.queryPermission({mode:'readwrite'})!=='granted') throw new Error('Write access was not granted. The previous destination is unchanged.');
-    const current=(await chrome.storage.local.get(destinationKey))[destinationKey];
-    const previous=current?.id?await notesOutput.lookup(current.id):null;
     const same=previous && typeof previous.isSameEntry==='function' && await previous.isSameEntry(handle);
-    const id=same?current.id:crypto.randomUUID();
-    await notesOutput.remember(id,handle);
-    await chrome.storage.local.set({[destinationKey]:{id,name:handle.name}});
+    const id=same?expectedId:crypto.randomUUID();
+    // Avoid rewriting an in-use IndexedDB record for the same, already
+    // authorized folder. A renewed grant is persisted when necessary.
+    if(!same || await previous.queryPermission({mode:'readwrite'})!=='granted') await notesOutput.remember(id,handle);
+    await request('SET_DESTINATION',{expectedId,destination:{id,name:handle.name}});
     $('message').textContent=`Save folder selected: ${handle.name}`;
   } catch(error) {
     $('message').textContent=error.name==='AbortError'?'Folder selection cancelled. Previous destination unchanged.':error.message;
@@ -168,7 +185,7 @@ $('chooseFolderBtn').addEventListener('click',async()=>{
   }
 });
 $('allowFolderBtn').addEventListener('click',async()=>{
-  if(folderBusy || captureActive || captureStarting || !selectedHandle) return;
+  if(folderBusy || captureActive || captureStarting || !destinationLoaded || !selectedHandle) return;
   // requestPermission must be the first awaited action after the user click.
   const handle=selectedHandle,id=selectedFolderId;
   folderBusy=true;
@@ -184,12 +201,13 @@ $('allowFolderBtn').addEventListener('click',async()=>{
   finally {folderBusy=false;await refreshDestination().catch(error=>{$('message').textContent=error.message;});}
 });
 $('useDownloadsBtn').addEventListener('click',async()=>{
-  if(folderBusy || captureActive || captureStarting) return;
+  if(folderBusy || captureActive || captureStarting || !destinationLoaded) return;
+  const expectedId=selectedFolderId;
   folderBusy=true;
   updateFolderControls();
   try {
     await ensureNoActiveCapture();
-    await chrome.storage.local.remove(destinationKey);
+    await request('SET_DESTINATION',{expectedId,destination:null});
     $('message').textContent='Using Chrome downloads for future captures.';
   } catch(error) {$('message').textContent=error.message;}
   finally {folderBusy=false;await refreshDestination().catch(error=>{$('message').textContent=error.message;});}
@@ -217,5 +235,9 @@ $('diagnosticsBtn').addEventListener('click',async()=>{
 });
 $('copyDiagnosticsBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('diagnosticsOutput').value);$('message').textContent='Diagnostics copied.';}catch{$('diagnosticsOutput').focus();$('diagnosticsOutput').select();$('message').textContent='Press Ctrl+C to copy the selected report.';}});
 $('promptBtn').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(sectionPrompt);$('message').textContent='Section prompt copied.';}catch(error){$('message').textContent=error.message;}});
-chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&(changes[statusKey]||changes.captureDestination))refresh();});
+chrome.storage.onChanged.addListener((changes,area)=>{
+  if(area!=='local') return;
+  if(changes[statusKey]) void refresh().catch(error=>{$('message').textContent=error.message;});
+  else if(changes[destinationKey]) void refreshDestination().catch(error=>{$('message').textContent=error.message;});
+});
 restorePreferences().then(()=>{showRange();return refresh();}).catch(error=>{$('message').textContent=error.message;});

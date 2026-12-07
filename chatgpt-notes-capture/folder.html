@@ -1,9 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="styles.css"><title>Notes Capture — Output folder</title></head>
-<body class="folder-page"><main><h1>Choose output folder</h1><p class="subtitle">Save directly to a folder on your device.</p>
-<p>Choose a writable folder, for example your university notes directory. Each capture creates a separate session subfolder containing 1.png, 2.png, and so on. The extension cannot access other folders without your permission.</p>
+<body class="folder-page"><main><h1>Saved session files</h1><p class="subtitle">Browse the files of a previous capture.</p>
+<p>Each session contains numbered PNG pages and optional PDF, Markdown or manifest files. Output destination selection and permission renewal take place in the Notes Capture popup.</p>
 <div class="status" role="status" aria-live="polite"><strong id="folderState">Loading</strong><span id="folderMessage"></span></div>
 <section id="sessionFiles" hidden><h2>Saved session files</h2><p id="sessionHint"></p><ul id="sessionList"></ul></section>
-<button id="chooseFolder">Choose folder…</button><button class="secondary" id="authorizeFolder" disabled>Authorize existing folder</button><button class="secondary" id="defaultFolder">Use Chrome downloads instead</button><button class="secondary" id="closePage">Return to ChatGPT</button>
-<p class="help">Chrome may refuse protected system folders or require permission again after restarting. Nothing is written until you start a capture.</p>
+<button class="secondary" id="closePage">Close file browser</button>
+<p class="help">If Chrome no longer permits reading this folder, reopen the extension popup and use Allow folder access or Choose save folder.</p>
 </main><script src="output.js"></script><script src="folder.js"></script></body></html>

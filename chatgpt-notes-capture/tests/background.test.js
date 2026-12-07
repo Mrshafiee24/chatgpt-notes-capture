@@ -14,14 +14,14 @@ function fixture() {
   const sender = {tab,frameId:0,documentId:'doc'};
   const storage = {};
   let state = 'complete', listener, focused = true, ack = {ok:true}, removed;
-  let downloadCalls = 0,wrongSize=false;
+  let downloadCalls = 0,wrongSize=false,failDestinationStorage=false,directoryHook=async()=>{};
   let activated, focusChanged, alarmListener, startupListener, installedListener, captureHook=()=>{};
   const requests=[];
   const opened=[],shown=[],directFiles=new Map();
   const notesOutput={
     validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value),
     validFolderId:value=>/^[a-f0-9-]{36}$/i.test(value),
-    async directory(){return {kind:'directory'};},
+    async directory(){await directoryHook();return {kind:'directory',name:'Test output'};},
     async sessionDirectory(id,session){return {id,session};},
     async writeFile(dir,name,dataUrl,beforeCommit=async()=>{}){
       if(directFiles.has(name)) throw new Error('Output file already exists');
@@ -37,7 +37,7 @@ function fixture() {
   const chrome = {
     runtime:{id:'ext',getURL:path=>`chrome-extension://ext/${path}`,onMessage:{addListener(fn){listener=fn;}},onStartup:{addListener(fn){startupListener=fn;}},onInstalled:{addListener(fn){installedListener=fn;}}},
     alarms:{async create(){},onAlarm:{addListener(fn){alarmListener=fn;}}},
-    storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){Object.assign(storage,structuredClone(value));}}},
+    storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){if(failDestinationStorage && Object.hasOwn(value,'captureDestination')) throw Error('Simulated Chrome storage error');Object.assign(storage,structuredClone(value));},async remove(key){if(failDestinationStorage && key==='captureDestination') throw Error('Simulated Chrome storage error');delete storage[key];}}},
     tabs:{async query(){return [tab];},async create(options){opened.push(options.url);return {id:2};},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,YWJj';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
     windows:{async get(){return {focused};},onFocusChanged:{addListener(fn){focusChanged=fn;}}},
     scripting:{async executeScript(){return [{documentId:'doc'}];}},
@@ -55,7 +55,7 @@ function fixture() {
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,directFiles,history:()=>storage.captureHistory,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  return {call,status,directFiles,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -84,6 +84,71 @@ test('opening a chosen-folder session keeps its original destination',async()=>{
   for(const url of f.opened) {
     assert.match(url,/folder\.html\?session=test&destinationId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/);
   }
+});
+test('destination selection is atomic with capture start and rejects stale IDs',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const destination={id,name:'Test output'};
+  assert.equal((await f.call({type:'SET_DESTINATION',expectedId:null,destination})).ok,true);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:null,destination:null})).error,/changed in another window/);
+  assert.match((await f.call({type:'START',settings})).error,/Save destination changed/);
+  assert.equal((await f.call({type:'START',settings:{...settings,destinationId:id}})).ok,true);
+  assert.equal(f.status().destinationId,id);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:id,destination:null})).error,/active capture/);
+  assert.equal(f.status().settings.destination,'chosen-folder');
+  assert.match((await f.call({type:'CHOOSE_FOLDER'})).error,/Stale or unauthorized|Unsupported message type/);
+});
+test('destination switching validates identity and does not change a selected folder on errors',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const destination={id,name:'Test output'};
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Other folder'}})).error,/identity mismatch/);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id:'bad',name:'Test output'}})).error,/Invalid save folder/);
+  assert.equal((await f.call({type:'SET_DESTINATION',expectedId:null,destination})).ok,true);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:null,destination:null})).error,/changed in another window/);
+  assert.equal((await f.call({type:'SET_DESTINATION',expectedId:id,destination:null})).ok,true);
+  assert.equal((await f.call({type:'START',settings})).ok,true);
+  assert.equal(f.status().destinationId,null);
+});
+test('a concurrent destination switch cannot overtake the reserved capture',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  let release,entered;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  const reached=new Promise(resolve=>{entered=resolve;});
+  f.setDirectoryHook(async()=>{entered();await waiting;});
+  const beginning=f.call({type:'START',settings:{...settings,destinationId:id}});
+  await reached;
+  const switching=f.call({type:'SET_DESTINATION',expectedId:id,destination:null});
+  release();
+  assert.equal((await beginning).ok,true);
+  assert.match((await switching).error,/active capture/);
+  assert.equal(f.configuredDestination().id,id);
+  assert.equal(f.status().destinationId,id);
+});
+test('failed Chrome storage updates and competing selections preserve an existing destination',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const choice={id,name:'Test output'};
+  f.setFailDestinationStorage(true);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:null,destination:choice})).error,/Simulated Chrome storage error/);
+  assert.equal(f.configuredDestination(),undefined);
+  f.setFailDestinationStorage(false);
+  const competing=await Promise.all([
+    f.call({type:'SET_DESTINATION',expectedId:null,destination:choice}),
+    f.call({type:'SET_DESTINATION',expectedId:null,destination:choice})
+  ]);
+  assert.equal(competing.filter(x=>x.ok).length,1);
+  assert.equal(competing.filter(x=>x.error).length,1);
+  f.setFailDestinationStorage(true);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:id,destination:null})).error,/Simulated Chrome storage error/);
+  assert.equal(f.configuredDestination().id,id);
+});
+test('revoked write permission blocks capture without silently switching to downloads',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  assert.equal((await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}})).ok,true);
+  f.setDirectoryHook(async()=>{throw new Error('Folder permission was revoked');});
+  assert.match((await f.call({type:'START',settings:{...settings,destinationId:id}})).error,/permission was revoked/);
+  assert.equal(f.configuredDestination().id,id);
+  assert.equal(f.status(),undefined);
+  assert.equal(f.requests.length,0);
 });
 test('interrupted download is never counted or reported completed',async()=>{
   const f=fixture();await f.call({type:'START',settings});f.setState('interrupted');
@@ -271,7 +336,7 @@ test('incomplete PDF volumes can never be reported Completed',async()=>{
 });
 
 test('chosen-folder writes retain multiple PDF volumes and reject collisions',async()=>{
-  const f=fixture();await f.call({type:'START',settings:{...settings,format:'pdf',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
+  const f=fixture();await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',name:'Test output'}});await f.call({type:'START',settings:{...settings,format:'pdf',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
   for(let n=1;n<=3;n++)await f.job('REGISTER_PAGE',{number:n,height:350});
   assert.equal((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:1,firstPage:1,lastPage:2,final:false})).ok,true);
   assert.equal((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:2,firstPage:3,lastPage:3,final:true})).ok,true);
@@ -307,6 +372,7 @@ test('Markdown is optional, persisted and required for completed jobs when selec
 test('chosen-folder destination saves Markdown and PDF with completion metadata',async()=>{
   const f=fixture();
   const destinationId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id:destinationId,name:'Test output'}});
   const result=await f.call({type:'START',settings:{...settings,format:'both',structured:'markdown',destinationId}});
   assert.equal(result.ok,true,result.error);
   await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png',height:500});
@@ -322,7 +388,7 @@ test('chosen-folder destination saves Markdown and PDF with completion metadata'
 });
 
 test('failed direct Markdown write cannot be mistaken for completed export',async()=>{
-  const f=fixture();await f.call({type:'START',settings:{...settings,structured:'markdown',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
+  const f=fixture();await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',name:'Test output'}});await f.call({type:'START',settings:{...settings,structured:'markdown',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
   await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png',height:300});
   await f.job('SAVE_MARKDOWN',{content:'## Safe',hasExternalAssets:false});
   assert.match((await f.job('SAVE_MARKDOWN',{content:'## Duplicate',hasExternalAssets:false})).error,/no longer available/);

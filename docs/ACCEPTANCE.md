@@ -1,4 +1,4 @@
-# Pre-release acceptance matrix (unreleased)
+# 1.7.0 release candidate / stable acceptance matrix
 
 **Status:** Synthetic checks are automated; real logged-in ChatGPT Chrome acceptance is pending. This file is a manual gate, not evidence that checks already passed.
 
@@ -23,8 +23,8 @@
 | Structured Markdown | Preserve mixed Persian/English, headings, code, tables, annotated TeX | No silent omissions; unsupported DOM rejected explicitly | Chrome serializer and E2E tests passed; live KaTeX acceptance pending |
 | Searchable PDF | Consider text layer with correct RTL logical order, equations and appearance | Never substitute defective text-PDF for accurate raster pages | Feasibility gate pending; only image PDF offered |
 | Offline HTML | Open archived PNG pages in `file://` Chrome with network blocked | All images render, page order intact, no scripts or network dependencies | Chrome test passed; image-based, not semantic or searchable |
-| Final package | Verify Unreleased ZIP, verify asset list and clean git status | No personal files included; all checks pass | Local build and verification required after final commit; publication sign-off pending |
+| Final package | Verify explicitly versioned candidate ZIP, verify asset list and clean git status | No personal files included; all automated checks pass | Candidate publication authorized; stable sign-off remains pending |
 
 ## Manual release gate
 
-Record Chrome version, display scaling, output directory type, session page count, screenshot comparison results, PDF viewer(s), peak browser memory, error messages and test date. Fix failures, rerun affected checks and only then bump `manifest.json`, rename the Unreleased changelog section to the approved version, commit and publish a signed-off tag. Do not equate synthetic fixture passes with final live acceptance.
+Record Chrome version, display scaling, output directory type, session page count, screenshot comparison results, PDF viewer(s), peak browser memory, error messages and test date. Fix failures and rerun affected checks. The release candidate can be published with these limitations explicitly documented. Before stable publication, complete the live acceptance checks, obtain approval, remove the RC `version_name` from the manifest, update the changelog and publish the approved stable tag. Do not equate synthetic fixture passes with final live acceptance.

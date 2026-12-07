@@ -4,6 +4,13 @@
   let downloadUrl=null;
   let htmlUrl=null;
   const volumeUrls=[];
+  let building=false;
+  // Both converters share progress and download links. Prevent a second
+  // conversion or layout/selection edits while a conversion is running.
+  function setBuilding(value) {
+    building=value;
+    for(const id of ['pngFiles','layout','buildPdf','buildHtml']) $(id).disabled=value;
+  }
   const update=(state,detail)=>{$('builderState').textContent=state;$('builderMessage').textContent=detail;};
   const clearDownload=()=>{
     $('downloadPdf').hidden=true;
@@ -19,8 +26,8 @@
     $('volumeList').replaceChildren();
     $('volumeDownloads').hidden=true;
   };
-  $('pngFiles').addEventListener('change',clearDownload);
-  $('layout').addEventListener('change',clearDownload);
+  $('pngFiles').addEventListener('change',()=>{if(!building) clearDownload();});
+  $('layout').addEventListener('change',()=>{if(!building) clearDownload();});
   function chosenFiles() {
     const files=[...$('pngFiles').files];
     const numbered=files.map(file=>({file,match:/^([1-9]\d*)\.png$/i.exec(file.name)}));
@@ -31,8 +38,9 @@
     return numbered.map(item=>item.file);
   }
   $('buildHtml').addEventListener('click',async()=>{
+    if(building) return;
     clearDownload();
-    $('buildHtml').disabled=true;
+    setBuilding(true);
     try {
       const files=chosenFiles();
       $('builderProgress').max=files.length;
@@ -46,17 +54,19 @@
       $('downloadHtml').hidden=false;
       update('Offline HTML ready',`${files.length} pages embedded in ${(blob.size/1048576).toFixed(2)} MiB. Save notes.html for fully offline visual reading.`);
     } catch(error) {update('HTML conversion failed',String(error?.message||error));}
-    finally {$('buildHtml').disabled=false;}
+    finally {setBuilding(false);}
   });
   $('buildPdf').addEventListener('click',async()=>{
+    if(building) return;
     clearDownload();
     let files;
     try {files=chosenFiles();} catch(error) {update('Invalid selection',error.message);return;}
-    $('buildPdf').disabled=true;
+    const layout=$('layout').value;
+    setBuilding(true);
     $('builderProgress').max=files.length;
     $('builderProgress').value=0;
     try {
-      let writer=new notesPdf.Writer({layout:$('layout').value});
+      let writer=new notesPdf.Writer({layout});
       const volumes=[];
       let firstPage=1;
       for(let index=0;index<files.length;index++) {
@@ -77,7 +87,7 @@
             if(!(error instanceof notesPdf.PdfVolumeFullError)) throw error;
             volumes.push({blob:new Blob([writer.toBytes()],{type:'application/pdf'}),firstPage,lastPage:index});
             firstPage=index+1;
-            writer=new notesPdf.Writer({layout:$('layout').value});
+            writer=new notesPdf.Writer({layout});
             await writer.addCanvas(canvas);
           }
         } finally {
@@ -106,7 +116,7 @@
       }
     } catch(error) {
       update('Conversion failed',String(error?.message||error));
-    } finally { $('buildPdf').disabled=false; }
+    } finally {setBuilding(false);}
   });
   window.addEventListener('pagehide',clearDownload);
 })();

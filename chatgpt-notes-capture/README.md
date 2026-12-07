@@ -1,4 +1,6 @@
-# ChatGPT Notes Capture v1.6.3 + unreleased development changes
+# ChatGPT Notes Capture v1.7.0-rc.1
+
+This release candidate is intended for validation before stable 1.7.0. The stable baseline remains 1.6.3. See the repository's acceptance matrix for remaining live browser and operating-system folder-permission checks.
 
 Manifest V3 Chrome extension for saving numbered PNG screenshots, an image-based PDF document (automatically split into complete, ordered volumes when large), or both from rendered assistant replies on the **currently open** `chatgpt.com` tab. Optional academic Markdown is supported only when the selected content can be represented safely. Does not launch another browser, request credentials, or upload content to a third party.
 

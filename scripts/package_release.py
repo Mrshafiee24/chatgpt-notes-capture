@@ -40,11 +40,22 @@ def archive_path(version: str, development: bool) -> Path:
     return DIST / filename
 
 
-def build(development: bool = False) -> Path:
-    manifest = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
+def release_version(manifest: dict) -> str:
+    """Keep Chrome's numeric version separate from an explicit RC tag."""
     version = manifest["version"]
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError(f"Invalid release version: {version!r}")
+    candidate = manifest.get("version_name", version)
+    if candidate != version and not re.fullmatch(
+        re.escape(version) + r"-rc\.[1-9]\d*", candidate
+    ):
+        raise ValueError(f"Invalid release candidate version: {candidate!r}")
+    return candidate
+
+
+def build(development: bool = False) -> Path:
+    manifest = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))
+    version = release_version(manifest)
     if manifest["manifest_version"] != 3:
         raise ValueError("Expected Chrome Manifest V3")
     for relative, source in PACKAGE_FILES.items():
@@ -83,7 +94,7 @@ if __name__ == "__main__":
     parser.add_argument("--development", action="store_true", help="Build an explicitly unreleased test archive")
     args = parser.parse_args()
     if args.check:
-        version = json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8"))["version"]
+        version = release_version(json.loads((SOURCE / "manifest.json").read_text(encoding="utf-8")))
         path = archive_path(version, args.development)
         verify(path)
         print(f"Verified existing {'development' if args.development else 'release'} archive: {path}")

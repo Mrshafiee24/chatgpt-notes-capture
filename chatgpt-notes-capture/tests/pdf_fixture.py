@@ -121,6 +121,35 @@ with sync_playwright() as pw:
         assert b'/Count 2' in recovered
         assert b'/MediaBox [0 0 595.28 841.89]' in recovered
         print(f'PNG-to-PDF recovery in installed Chrome passed: {converted["length"]} bytes')
+        # Both builders share the same progress and links; a second build or
+        # layout change must not affect a conversion already in progress.
+        locked=page.evaluate('''async () => {
+          const Original=notesPdf.Writer;
+          let unblock,entered;
+          const waiting=new Promise(resolve=>unblock=resolve);
+          const ready=new Promise(resolve=>entered=resolve);
+          let calls=0;
+          notesPdf.Writer=class extends Original {
+            async addCanvas(...args) {if(++calls===1){entered();await waiting;}return super.addCanvas(...args);}
+          };
+          document.querySelector('#buildPdf').click();
+          await ready;
+          const ids=['pngFiles','layout','buildPdf','buildHtml'];
+          const disabled=ids.every(id=>document.getElementById(id).disabled);
+          document.querySelector('#buildHtml').dispatchEvent(new Event('click'));
+          document.querySelector('#layout').value='screen';
+          unblock();
+          while(document.querySelector('#buildPdf').disabled) await new Promise(resolve=>setTimeout(resolve,10));
+          notesPdf.Writer=Original;
+          const data=await fetch(document.querySelector('#downloadPdf').href).then(r=>r.arrayBuffer());
+          const text=new TextDecoder().decode(data);
+          const restored=ids.every(id=>!document.getElementById(id).disabled);
+          document.querySelector('#layout').value='a4';
+          return {disabled,restored,htmlHidden:document.querySelector('#downloadHtml').hidden,
+            a4:text.includes('/MediaBox [0 0 595.28 841.89]')};
+        }''')
+        assert all(locked.values()),locked
+        print('Recovery conversion lock and fixed PDF layout passed')
         page.locator('#pngFiles').set_input_files([
           {'name':'1.png','mimeType':'image/png','buffer':source_png},
           {'name':'3.png','mimeType':'image/png','buffer':source_png},
@@ -146,7 +175,7 @@ with sync_playwright() as pw:
         }''')
         page.locator('#pngFiles').set_input_files([
           {'name':'1.png','mimeType':'image/png','buffer':source_png},
-          {'name':'2.png','mimeType':'image/png','buffer':source_png},
+          {'name':'2.PNG','mimeType':'image/png','buffer':source_png},
         ])
         page.locator('#buildPdf').click()
         page.locator('#volumeDownloads').wait_for(state='visible',timeout=15000)
@@ -167,7 +196,7 @@ with sync_playwright() as pw:
         # Verify that a file:// re-open with all network requests denied still
         # displays both images and never executes embedded source scripts.
         page.locator('#pngFiles').set_input_files([
-          {'name':'2.png','mimeType':'image/png','buffer':source_png},
+          {'name':'2.PNG','mimeType':'image/png','buffer':source_png},
           {'name':'1.png','mimeType':'image/png','buffer':source_png},
         ])
         page.locator('#buildHtml').click()

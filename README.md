@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images, lossless PDF (with automatic volume rollover for long sessions), or both. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Release status:** 1.6.3 is the last published baseline. The local development build adds lossless PDF and print-ready A4 output, a compact popup, rendering fixes, PDF recovery, optional guarded academic Markdown and improved long-session reliability. End-to-end tests now use actual Chrome viewport screenshots of a synthetic ChatGPT-like academic reply; logged-in live ChatGPT acceptance remains mandatory before the next release.
+**Release status:** 1.7.0-rc.1 is a release candidate; 1.6.3 remains the stable baseline. The candidate adds lossless PDF and print-ready A4 output, a compact popup, rendering fixes, PDF recovery, optional guarded academic Markdown and improved long-session reliability. End-to-end tests use actual Chrome viewport screenshots of a synthetic ChatGPT-like academic reply; logged-in live ChatGPT acceptance remains mandatory before promoting the candidate to stable.
 
 ## Install for development
 
@@ -89,7 +89,7 @@ See [extension documentation](chatgpt-notes-capture/README.md), [validation evid
 - `docs/RELEASING.md`: versioning, validation, packaging and publication instructions.
 - `.github/workflows/`: continuous integration and tagged GitHub Release automation.
 
-Run `python scripts/package_release.py --development` to generate and verify `dist/ChatGPT_Notes_Capture_UNRELEASED.zip` for personal validation. The versioned `python scripts/package_release.py` command is reserved for release preparation after sign-off. The `dist/` folder and personal browser profiles are ignored; neither can enter the archive. See [release guide](docs/RELEASING.md) and [acceptance matrix](docs/ACCEPTANCE.md).
+Run `python scripts/package_release.py --development` to generate and verify `dist/ChatGPT_Notes_Capture_UNRELEASED.zip` for personal validation. The versioned `python scripts/package_release.py` command builds the approved release or explicitly named candidate (currently `ChatGPT_Notes_Capture_v1.7.0-rc.1.zip`). The `dist/` folder and personal browser profiles are ignored; neither can enter the archive. See [release guide](docs/RELEASING.md) and [acceptance matrix](docs/ACCEPTANCE.md).
 
 ## License
 

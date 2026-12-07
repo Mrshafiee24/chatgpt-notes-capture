@@ -6,10 +6,15 @@ on:
       - 'v*.*.*'
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  validate:
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: validate
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +30,8 @@ jobs:
         run: |
           python - <<'PY'
           import json, os
-          version = json.load(open('chatgpt-notes-capture/manifest.json', encoding='utf-8'))['version']
+          from scripts.package_release import release_version
+          version = release_version(json.load(open('chatgpt-notes-capture/manifest.json', encoding='utf-8')))
           assert os.environ['RELEASE_TAG'] == 'v' + version, 'Tag/manifest version mismatch'
           PY
       - name: Syntax checks
@@ -42,4 +48,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" dist/*.zip --verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG" --generate-notes
+          args=(--verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG" --generate-notes)
+          if [[ "$RELEASE_TAG" == *-rc.* ]]; then
+            args+=(--prerelease --latest=false)
+            printf '%s\n' 'Release candidate: automated validation passed. Live ChatGPT capture, real OS-folder permission recovery, and a second independent PDF viewer still require acceptance before a stable release.' > /tmp/rc-notes.md
+            args+=(--notes-file /tmp/rc-notes.md)
+          fi
+          gh release create "$RELEASE_TAG" dist/*.zip "${args[@]}"

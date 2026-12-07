@@ -31,16 +31,16 @@ The E2E fixture runs shipping capture code against a synthetic Persian ChatGPT-l
 
 ## Package
 
-During development, run `python scripts/package_release.py --development` to generate `dist/ChatGPT_Notes_Capture_UNRELEASED.zip`. Use `--development --check` to verify it. This prevents a test archive from masquerading as an already published version. After final acceptance and versioning, run `python scripts/package_release.py` to create the real `dist/ChatGPT_Notes_Capture_vX.Y.Z.zip`. Archives include only the approved runtime files and current `LICENSE`, have reproducible timestamps and order, and are byte-for-byte validated. `dist/` stays untracked.
+During development, run `python scripts/package_release.py --development` to generate `dist/ChatGPT_Notes_Capture_UNRELEASED.zip`. Use `--development --check` to verify it. This prevents a test archive from masquerading as an already published version. After versioning, run `python scripts/package_release.py` to create `dist/ChatGPT_Notes_Capture_vX.Y.Z.zip` for stable versions or `dist/ChatGPT_Notes_Capture_vX.Y.Z-rc.N.zip` for candidates. Chrome's numeric manifest version stays `X.Y.Z`; an RC uses the explicit matching `version_name: X.Y.Z-rc.N`. Remove that field before tagging the stable version. Archives include only the approved runtime files and current `LICENSE`, have reproducible timestamps and order, and are byte-for-byte validated. `dist/` stays untracked.
 
 For user installation, unzip and select the contained `chatgpt-notes-capture/` folder in Chrome's Load unpacked picker.
 
 ## Publish
 
 1. Review `git status`, `git diff`, release notes and recent Git history. Verify the manifest version matches `CHANGELOG.md` and the planned tag.
-   Complete the [acceptance matrix](ACCEPTANCE.md) and read the [validation evidence](VALIDATION.md). Record actual results from the user's logged-in Chrome session before treating this build as release-ready.
+   Review the [acceptance matrix](ACCEPTANCE.md) and [validation evidence](VALIDATION.md). An authorized RC may be published after all automated checks pass with remaining live checks disclosed. Record actual results from the user's logged-in Chrome session before treating a build as stable-release-ready.
 2. Run the checks and build the ZIP locally. Commit and push the verified changes to `main` through the repository's normal review or merge process.
-3. After the new commit reaches `main`, create and push an annotated `vX.Y.Z` tag pointing to that commit.
-4. `.github/workflows/release.yml` revalidates the code, checks the tag against the manifest, rebuilds the ZIP and publishes a GitHub Release with that ZIP attached. Verify its Actions run and the published release assets before reporting publication complete.
+3. After the new commit reaches `main`, create and push an annotated `vX.Y.Z` stable tag or `vX.Y.Z-rc.N` candidate tag pointing to that commit.
+4. `.github/workflows/release.yml` runs the full unit and Chrome browser CI checks, checks the tag against the manifest, rebuilds the ZIP and publishes a GitHub Release with that ZIP attached. RC tags are marked as prereleases, never latest stable. Verify its Actions run and the published release assets before reporting publication complete.
 
 Never include screenshots, conversations, browser profiles, tokens, private notes, downloaded models, or generated test artifacts in a release. Releases after `v1.6.1` use the current source-available license; do not incorrectly advertise them as MIT-licensed.

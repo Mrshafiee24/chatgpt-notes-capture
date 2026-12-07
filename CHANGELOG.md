@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.7.0-rc.1 — PDF, recovery and local capture reliability
+
+Release candidate for 1.7.0. Automated checks and isolated browser tests cover the supported paths. Live ChatGPT capture, real OS-folder grant recovery, and a second independent PDF viewer remain stable-release acceptance gates.
+
+- Lock recovery controls while PDF or offline HTML generation is in progress, keep one PDF layout for every volume, and accept uppercase PNG extensions consistently.
+- Gate tagged publication on the complete automated browser and unit-test workflow. Publish RC tags as GitHub prereleases with explicitly named, verified archives.
 
 - Retain pending PNG/PDF/PDF-volume/Markdown data when Chrome revokes a selected folder's write grant during saving. Show an action badge and allow same-folder authorization inside the active popup, retry the identical payload without recapturing, and keep destination switching locked. Preserve cancellation and inactivity watchdog behavior. Disable the saved-file shortcut when no file has actually been saved.
 
@@ -35,7 +40,7 @@
 - Generate one ordered `notes.pdf` directly from rendered page canvases using lossless RGB compression, including Persian RTL, formulas, and images as pixels.
 - Preserve native Chrome screenshot detail in PDF pages up to 2x CSS resolution (subject to a 12 MP/page memory guard), without changing PNG dimensions or printed PDF page size.
 - Save PDFs to either the authorized output folder or Chrome downloads, report PDF completion in job status, and include page/PDF metadata in export manifests.
-- Add PDF-format and lifecycle regression tests; actual live ChatGPT PDF acceptance remains pending. No release is authorized yet.
+- Add PDF-format and lifecycle regression tests; actual live ChatGPT PDF acceptance remains pending for stable publication.
 
 ## 1.6.3 — Repository organization and release packaging
 

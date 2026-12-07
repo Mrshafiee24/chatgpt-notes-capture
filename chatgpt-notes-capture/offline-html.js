@@ -11,7 +11,7 @@ globalThis.notesOfflineHtml = (() => {
     let total=0;
     for(let index=0;index<files.length;index++) {
       const file=files[index];
-      if(file.name!==`${index+1}.png` || file.type!=='image/png') throw new Error('PNG pages must be in consecutive numeric order');
+      if(file.name.toLowerCase()!==`${index+1}.png` || file.type!=='image/png') throw new Error('PNG pages must be in consecutive numeric order');
       total+=file.size;
       if(total>MAX_PNG_BYTES) throw new Error('Offline HTML exceeds the 64 MiB image safety limit. Export smaller sessions.');
       const bytes=new Uint8Array(await file.arrayBuffer());

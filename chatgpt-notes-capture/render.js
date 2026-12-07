@@ -6,6 +6,77 @@ globalThis.notesRender = (() => {
   const properties = ['direction','unicode-bidi','writing-mode','text-align','font-family','font-size','font-weight','font-style','font-variant','line-height','letter-spacing','word-spacing','white-space','word-break','overflow-wrap','color','background-color','text-decoration-line','text-decoration-color','text-decoration-style','vertical-align','list-style-type','list-style-position','border-top-color','border-right-color','border-bottom-color','border-left-color'];
   const pseudoProperties = ['content','display','position','inset','top','right','bottom','left','width','height','min-width','min-height','max-width','max-height','font-family','font-size','font-weight','font-style','line-height','letter-spacing','color','background','background-color','background-image','background-size','background-position','opacity','transform','vertical-align','margin','padding','border','border-radius','box-sizing','text-decoration','white-space','direction','unicode-bidi','list-style-type'];
   const pseudoExpectations=new WeakMap();
+  const SVG_NS='http://www.w3.org/2000/svg';
+  const svgDefinitions='defs,clipPath,mask,marker,pattern,symbol,linearGradient,radialGradient,filter';
+  const mathClipSelector='.hide-tail,.stretchy,.halfarrow-left,.halfarrow-right,.brace-left,.brace-center,.brace-right';
+  const clipsAxis=value=>value==='hidden'||value==='clip';
+  function isMathSvgClip(node) {
+    // KaTeX deliberately draws very wide SVG paths, then reveals a slice
+    // for stretchy accents, braces and arrows. Do not treat arbitrary
+    // clipped HTML containers as intentional: they can hide text.
+    return node.namespaceURI!==SVG_NS && node.matches(mathClipSelector) &&
+      Boolean(node.closest('.katex') && node.querySelector('svg'));
+  }
+  function onlyMathSvgContent(node) {
+    return [...node.childNodes].every(child=>
+      child.nodeType===Node.COMMENT_NODE ||
+      (child.nodeType===Node.TEXT_NODE && !child.textContent.trim()) ||
+      (child.nodeType===Node.ELEMENT_NODE &&
+        (child.namespaceURI===SVG_NS && child.localName==='svg' ||
+          isMathSvgClip(child) && onlyMathSvgContent(child))));
+  }
+  function svgViewportBounds(node) {
+    // An outer SVG has a CSS layout box. For nested SVGs Chromium instead
+    // reports the descendant geometry from getBoundingClientRect(), which
+    // may extend far beyond the nested viewport. Recover the viewport from
+    // its user-space size and the inverse of its viewBox mapping.
+    const fallback=node.getBoundingClientRect();
+    if(!node.ownerSVGElement) return fallback;
+    const matrix=node.getScreenCTM();
+    if(!matrix) return fallback;
+    const width=node.width.baseVal.value,height=node.height.baseVal.value;
+    if(!(width>0 && height>0)) return fallback;
+    let x=0,y=0,w=width,h=height;
+    const view=node.viewBox.baseVal;
+    if(view.width>0 && view.height>0) {
+      let sx=width/view.width,sy=height/view.height,dx=0,dy=0;
+      const aspect=node.preserveAspectRatio.baseVal;
+      if(aspect.align>=2 && aspect.align<=10) {
+        sx=sy=aspect.meetOrSlice===2?Math.max(sx,sy):Math.min(sx,sy);
+        dx=(width-view.width*sx)*((aspect.align-2)%3)/2;
+        dy=(height-view.height*sy)*Math.floor((aspect.align-2)/3)/2;
+      }
+      x=view.x-dx/sx;y=view.y-dy/sy;w=width/sx;h=height/sy;
+    }
+    const points=[[x,y],[x+w,y],[x,y+h],[x+w,y+h]].map(([px,py])=>({
+      x:matrix.a*px+matrix.c*py+matrix.e,y:matrix.b*px+matrix.d*py+matrix.f
+    }));
+    const left=Math.min(...points.map(p=>p.x)),right=Math.max(...points.map(p=>p.x));
+    const top=Math.min(...points.map(p=>p.y)),bottom=Math.max(...points.map(p=>p.y));
+    return {left,right,top,bottom,width:right-left,height:bottom-top};
+  }
+  function visualBounds(node,root) {
+    const rect=node.namespaceURI===SVG_NS && node.localName==='svg'?svgViewportBounds(node):node.getBoundingClientRect();
+    if(node.namespaceURI!==SVG_NS) return rect;
+    // Definition nodes do not paint independently. Their rendered instances
+    // (for example <use>) still participate in overflow checks.
+    if(node.closest(svgDefinitions)) return null;
+    // Groups and links paint through their children. A group bounding box
+    // can include the unclipped geometry of a nested SVG viewport.
+    if(['g','a','switch'].includes(node.localName)) return null;
+    let {left,right,top,bottom}=rect;
+    for(let ancestor=node.parentElement;ancestor && ancestor!==root;ancestor=ancestor.parentElement) {
+      if(!(ancestor.namespaceURI===SVG_NS && ancestor.localName==='svg') && !isMathSvgClip(ancestor)) continue;
+      const style=getComputedStyle(ancestor);
+      const viewport=ancestor.namespaceURI===SVG_NS?svgViewportBounds(ancestor):ancestor.getBoundingClientRect();
+      // Only intersect with a real clipped viewport. A visible-overflow
+      // SVG remains subject to ordinary capture-boundary checks.
+      if(clipsAxis(style.overflowX)) {left=Math.max(left,viewport.left);right=Math.min(right,viewport.right);}
+      if(clipsAxis(style.overflowY)) {top=Math.max(top,viewport.top);bottom=Math.min(bottom,viewport.bottom);}
+      if(right<=left || bottom<=top) return null;
+    }
+    return {left,right,top,bottom,width:right-left,height:bottom-top};
+  }
   // Screen-reader-only content (notably KaTeX's MathML duplicate) can
   // have large scroll/bounding boxes even though its CSS clips all ink.
   // Preserve the DOM, but exclude these explicitly zero-area clipped boxes
@@ -73,6 +144,11 @@ globalThis.notesRender = (() => {
       for (const prop of properties) {
         const value=computed.getPropertyValue(prop);
         if (value) copy.style.setProperty(prop,value,'important');
+      }
+      if(original.namespaceURI===SVG_NS && original.localName==='svg' || isMathSvgClip(original)) {
+        // Preserve the source clipping semantics when ancestor-dependent
+        // styles stop matching in the capture overlay.
+        for(const prop of ['overflow-x','overflow-y']) copy.style.setProperty(prop,computed.getPropertyValue(prop),'important');
       }
       preserveGeneratedContent(original,copy,i,pseudoRules);
       if (original instanceof HTMLImageElement) {
@@ -180,15 +256,18 @@ globalThis.notesRender = (() => {
     const rootOverflow=root.scrollWidth>root.clientWidth+2;
     if(root.scrollHeight>root.clientHeight+2) throw new Error('Vertical overflow: content exceeds measured capture height');
     for(const node of root.querySelectorAll('*')) {
-      const rect=node.getBoundingClientRect();
-      if(!rect.width || !rect.height) continue;
+      const rect=visualBounds(node,root);
+      if(!rect || !rect.width || !rect.height) continue;
       if(rect.top<bounds.top-2 || rect.bottom>bounds.bottom+2) throw new Error(`Vertical overflow in ${node.localName}; content extends beyond capture bounds`);
       const label=node.matches('.katex-display')?'equation':node.localName;
       const outside=Math.max(bounds.left-rect.left,rect.right-bounds.right,0);
       if(outside>2) throw new Error(`Horizontal overflow in ${label}: extends ${Math.ceil(outside)}px outside the ${root.clientWidth}px capture. Increase Width or shorten this element.`);
-      if(node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(getComputedStyle(node).overflowX)) throw new Error(`Horizontal clipping in ${label}: ${node.scrollWidth}px of content inside a ${node.clientWidth}px element (capture ${root.clientWidth}px). Expand the element or adjust its content.`);
+      const overflow=getComputedStyle(node).overflowX;
+      const intendedClip=clipsAxis(overflow) && (node.namespaceURI===SVG_NS && node.localName==='svg' ||
+        isMathSvgClip(node) && onlyMathSvgContent(node));
+      if(!intendedClip && node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(overflow)) throw new Error(`Horizontal clipping in ${label}: ${node.scrollWidth}px of content inside a ${node.clientWidth}px element (capture ${root.clientWidth}px). Expand the element or adjust its content.`);
     }
     if(rootOverflow) throw new Error(`Content requires ${root.scrollWidth}px; capture width is ${root.clientWidth}px. Increase Width.`);
   }
-  return {cloneReply,waitForAssets,assertNoOverflow,freezeAnimations};
+  return {cloneReply,waitForAssets,assertNoOverflow,freezeAnimations,visualBounds};
 })();

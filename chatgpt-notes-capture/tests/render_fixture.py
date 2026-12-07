@@ -190,5 +190,65 @@ with sync_playwright() as pw:
         }''')
         assert result=={'hiddenMath':'none','hiddenLabel':'none','visibleMath':True,'originalUnchanged':True,'wrapping':'anywhere','outsideRejected':True,'clippingRejected':True},result
         print('Hidden accessibility duplicates, visible KaTeX, inline wrapping and real horizontal clipping regression passed')
+
+        # A clipped SVG path can have a huge geometric bounding box while
+        # painting only within its viewport. Reproduce the reported 7222px
+        # excess at 1100px, plus KaTeX's wide stretchy-accent SVG wrapper.
+        page.set_content('''<style>
+          body {margin:0;background:white}
+          .chat .hide-tail {overflow:hidden}
+          .chat .visible-svg {overflow:visible}
+        </style><main class="chat"><article id="source" style="width:1100px;height:120px;position:relative;background:white">
+          <svg width="220" height="28" viewBox="0 0 220 28" style="display:block">
+            <defs><path id="unused" d="M0 0H12000V28H0Z"/></defs>
+            <path id="long-path" d="M0 0H8322V28H0Z" fill="#d00000"/>
+          </svg>
+          <span class="katex"><span class="hide-tail" style="display:block;position:relative;width:120px;height:28px">
+            <svg width="8322" height="28" viewBox="0 0 8322 28" style="display:block">
+              <path d="M0 0H8322V28H0Z" fill="#009900"/>
+            </svg>
+          </span></span>
+          <svg width="100" height="20" style="display:block;overflow:visible"><svg width="100" height="20" viewBox="0 0 100 20" style="overflow:hidden"><path d="M0 0H8322V9000H0Z" fill="blue"/></svg></svg>
+        </article></main>''')
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        geometry=page.evaluate('''() => {
+          const source=document.querySelector('#source');
+          const bounds=source.getBoundingClientRect();
+          const excess=source.querySelector('#long-path').getBoundingClientRect().right-bounds.right;
+          const clone=notesRender.cloneReply(source).clone;
+          clone.id='svg-copy';document.body.append(clone);
+          notesRender.assertNoOverflow(clone);
+          const wrapper=clone.querySelector('.hide-tail');
+          const mathSvg=wrapper.querySelector('svg');
+          const effective=notesRender.visualBounds(mathSvg,clone);
+          const check={excess,mathWidth:effective.width,clipPreserved:getComputedStyle(wrapper).overflowX==='hidden',
+            definitionsSkipped:notesRender.visualBounds(clone.querySelector('defs path'),clone)===null};
+          function rejected(element,pattern) {
+            clone.append(element);
+            try {notesRender.assertNoOverflow(clone);return false;}
+            catch(error){return pattern.test(error.message);}
+            finally {element.remove();}
+          }
+          const svg=(width,height,style,path)=> {
+            const node=document.createElementNS('http://www.w3.org/2000/svg','svg');
+            node.setAttribute('width',width);node.setAttribute('height',height);
+            node.style.cssText=style;
+            const p=document.createElementNS(node.namespaceURI,'path');p.setAttribute('d',path);node.append(p);
+            return node;
+          };
+          check.visiblePathRejected=rejected(svg(220,28,'position:absolute;left:0;top:80px;overflow:visible','M0 0H8322V28H0Z'),/Horizontal overflow in path/);
+          check.wideViewportRejected=rejected(svg(1200,28,'position:absolute;left:0;top:80px;overflow:hidden','M0 0H1200V28H0Z'),/Horizontal overflow in svg/);
+          check.verticalPathRejected=rejected(svg(220,28,'position:absolute;left:0;top:80px;overflow:visible','M0 0H220V9000H0Z'),/Vertical overflow/);
+          const text=document.createElement('span');
+          text.style.cssText='position:absolute;left:0;top:80px;width:60px;height:20px;display:block;overflow:hidden;white-space:nowrap';
+          text.textContent='This ordinary clipped text must still be rejected.';
+          check.textClippingRejected=rejected(text,/Horizontal clipping/);
+          return check;
+        }''')
+        assert geometry=={'excess':7222,'mathWidth':120,'clipPreserved':True,'definitionsSkipped':True,'visiblePathRejected':True,'wideViewportRejected':True,'verticalPathRejected':True,'textClippingRejected':True},geometry
+        # The source and cloned painted pixels must match, not just pass
+        # geometry validation. This also catches accidentally hidden artwork.
+        assert page.locator('#source').screenshot()==page.locator('#svg-copy').screenshot(), 'Clipped SVG pixels changed'
+        print('SVG 7222px overflow regression, KaTeX stretchy clipping, nested SVG, visible overflow and pixel comparison passed')
     finally:
         browser.close()

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix false horizontal and vertical overflow errors for intentionally clipped SVG paths, including KaTeX stretchy accents and nested SVG viewports. Preserve source clipping in the capture overlay, ignore non-rendering SVG definition geometry, and use effective visible SVG bounds for pagination. Continue rejecting visible overflowing paths, oversized SVG viewports and clipped ordinary text. Add Chrome rendering and PNG/PDF capture regressions for the reported 7222px overflow at a 1100px capture width.
+
 ## 1.7.0-rc.1 — PDF, recovery and local capture reliability
 
 Release candidate for 1.7.0. Automated checks and isolated browser tests cover the supported paths. Live ChatGPT capture, real OS-folder grant recovery, and a second independent PDF viewer remain stable-release acceptance gates.

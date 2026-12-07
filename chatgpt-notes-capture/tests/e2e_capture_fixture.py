@@ -188,6 +188,24 @@ if __name__ == '__main__':
             page.close()
 
             page=build_page(browser)
+            page.evaluate("""() => {
+              const formula=document.querySelector('.katex-display');
+              formula.innerHTML='<span class="katex"><span class="hide-tail" style="display:block;width:120px;height:28px;position:relative;overflow:hidden"><svg width="8322" height="28" viewBox="0 0 8322 28" style="display:block"><path d="M0 0H8322V28H0Z" fill="#d000ad"/></svg></span></span>';
+            }""")
+            svg_capture=run_capture(page,'both')
+            verify_png_pages(svg_capture)
+            assert svg_capture['pdf'],svg_capture['result']
+            has_formula=False
+            for item in svg_capture['pngs']:
+                image=Image.open(io.BytesIO(base64.b64decode(item['base64']))).convert('RGB')
+                if sum(1 for pixel in image.getdata() if pixel==(208,0,173))>=1000:
+                    has_formula=True
+                    break
+            assert has_formula,'Visible SVG formula pixels were lost during capture'
+            print('E2E oversized clipped SVG retained in PNG + PDF capture')
+            page.close()
+
+            page=build_page(browser)
             page.evaluate("window.revokeFinalPdf=true")
             recovered=run_capture(page,'pdf')
             assert recovered['result']['phase']=='Completed',recovered['result']

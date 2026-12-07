@@ -227,6 +227,7 @@ with sync_playwright() as pw:
         corrupted=b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
         page.locator('#pngFiles').set_input_files([{'name':'1.png','mimeType':'image/png','buffer':corrupted}])
         page.locator('#buildHtml').click()
+        page.wait_for_function("document.querySelector('#builderState').textContent==='HTML conversion failed'",timeout=15000)
         assert page.locator('#builderState').inner_text()=='HTML conversion failed'
         assert page.locator('#downloadHtml').is_hidden()
         print('Incomplete PNG archive is rejected before HTML export')

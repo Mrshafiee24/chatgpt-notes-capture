@@ -43,8 +43,8 @@
     const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,figure,hr,.katex-display,ul,ol,img,svg,canvas';
     const protectedSelector = 'p,li,pre,table,blockquote,figure,.katex-display,img,svg,canvas';
     for (const el of content.querySelectorAll(selector)) {
-      const rect = el.getBoundingClientRect();
-      if (!rect.width || !rect.height) continue;
+      const rect = notesRender.visualBounds ? notesRender.visualBounds(el,content) : el.getBoundingClientRect();
+      if (!rect || !rect.width || !rect.height) continue;
       const top = Math.floor(rect.top - root.top);
       const bottom = Math.ceil(rect.bottom - root.top);
       if (bottom > 0 && bottom <= Math.ceil(root.height)) boundaries.push(bottom);

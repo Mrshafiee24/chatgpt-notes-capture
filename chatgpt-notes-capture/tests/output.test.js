@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 const path=require('node:path');
-const context={atob,TextEncoder};
+const context={atob,TextEncoder,crypto:require('node:crypto').webcrypto};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../output.js'),'utf8'),context);
 const api=context.notesOutput;
 test('directory distinguishes a renewable write grant from a missing saved handle',async()=>{
@@ -36,6 +36,19 @@ function fixture(){
   },async removeEntry(name){files.delete(name);}};
   return {dir,files};
 }
+test('preflight performs actual two-byte write and removes its probe without touching other files',async()=>{
+  const {dir,files}=fixture();
+  files.set('1.png',new Uint8Array([9]));
+  await api.verifyWritable(dir);
+  assert.deepEqual([...files.keys()],['1.png']);
+  const original=dir.getFileHandle;
+  dir.getFileHandle=async(name,options)=>{
+    const handle=await original(name,options);
+    return {...handle,async createWritable(){throw Object.assign(Error('Write denied'),{name:'NotAllowedError'});}};
+  };
+  await assert.rejects(api.verifyWritable(dir),/Write denied/);
+  assert.deepEqual([...files.keys()],['1.png']);
+});
 test('direct output saves bytes and rejects existing filename',async()=>{
   const {dir,files}=fixture();const result=await api.writeFile(dir,'1.png','data:image/png;base64,YWJj');
   assert.equal(result.fileSize,3);assert.equal(result.filename,'1.png');

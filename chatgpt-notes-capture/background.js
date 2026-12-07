@@ -19,6 +19,23 @@ const allowed = url => /^https:\/\/chatgpt\.com\//i.test(url || "");
 const errorText = error => String(error.message || error);
 let queue = Promise.resolve();
 let permissionBadge;
+// Keep only the active job's authorized handles in memory. An MV3 worker
+// may be suspended; rehydrate from IndexedDB without requesting permission.
+let captureFolder=null;
+function forgetCaptureFolder(jobId) {
+  if(captureFolder?.jobId===jobId) captureFolder=null;
+}
+async function captureDirectory(state) {
+  const cached=captureFolder;
+  if(cached?.jobId===state.jobId && cached.destinationId===state.destinationId && cached.session===state.session) {
+    await notesOutput.requireWritePermission(cached.root);
+    return cached.dir;
+  }
+  const root=await notesOutput.directory(state.destinationId);
+  const dir=await notesOutput.sessionDirectory(state.destinationId,state.session,false,root);
+  captureFolder={jobId:state.jobId,destinationId:state.destinationId,session:state.session,root,dir};
+  return dir;
+}
 // Serialize short storage transactions, never long captures or downloads.
 function transaction(fn) {
   const task = queue.then(fn);
@@ -27,6 +44,7 @@ function transaction(fn) {
 }
 async function readStatus() { return (await chrome.storage.local.get(STATUS_KEY))[STATUS_KEY] || {}; }
 async function writeStatus(state) {
+  if(!ACTIVE.has(state.phase)) forgetCaptureFolder(state.jobId);
   await chrome.storage.local.set({[STATUS_KEY]: {...state, updatedAt: new Date().toISOString()}});
   const needsAccess=ACTIVE.has(state.phase) && state.phase!=='Cancelling' && state.folderAccessRequired===true;
   if(needsAccess!==permissionBadge) {
@@ -92,6 +110,7 @@ async function terminate(id, phase, message) {
 // destination is authorized. Do not retry an uncertain/partially committed
 // write (including a failed cleanup), or silently switch destinations.
 async function saveFailure(state,error,pendingKey) {
+  forgetCaptureFolder(state.jobId);
   let recoverable=state.destinationId && error.code==='FOLDER_PERMISSION_REQUIRED';
   if(state.destinationId && error.name==='NotAllowedError') {
     try {await notesOutput.directory(state.destinationId);}
@@ -191,6 +210,7 @@ async function start(settings) {
   if (!tab?.id || !allowed(tab.url)) throw new Error("Open a chatgpt.com conversation in the active tab");
   const jobId = crypto.randomUUID();
   let destination=null;
+  let rootHandle=null;
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
     const stored=(await chrome.storage.local.get(DESTINATION_KEY))[DESTINATION_KEY];
@@ -199,13 +219,21 @@ async function start(settings) {
     if(configuredId) {
       // Check permission while holding the same transaction lock used by
       // SET_DESTINATION. A concurrent change cannot redirect an active job.
-      await notesOutput.directory(configuredId);
+      rootHandle=await notesOutput.directory(configuredId);
       destination={id:configuredId};
     }
     await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",structured:settings.structured||"none",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfParts:[], pdfSaved:false, mdSaved:false, completedReplies:0, message:"Starting capture"});
   });
   try {
-    if(destination) await notesOutput.sessionDirectory(destination.id,settings.session,true);
+    if(destination) {
+      const dir=await notesOutput.sessionDirectory(destination.id,settings.session,true,rootHandle);
+      await notesOutput.verifyWritable(dir);
+      await updateJob(jobId,s=>{
+        if(s.phase==="Cancelling") throw new Error("Cancelled");
+        captureFolder={jobId,destinationId:destination.id,session:settings.session,root:rootHandle,dir};
+        return null;
+      });
+    }
     const scripts=["segment.js","render.js","conversation.js"];
     if(format!=="png") scripts.push("pdf.js");
     if(settings.structured==="markdown") scripts.push("structured.js");
@@ -318,7 +346,7 @@ async function handle(message, sender) {
   switch (message.type) {
     case "WAIT_FOLDER_ACCESS": {
       if(!state.destinationId || !state.folderAccessRequired) throw new Error("No pending folder authorization");
-      try {await notesOutput.directory(state.destinationId);}
+      try {await captureDirectory(state);}
       catch(error) {
         if(error.code==='FOLDER_PERMISSION_REQUIRED') {
           // A live waiting content script is not an abandoned job. Refresh
@@ -367,7 +395,7 @@ async function handle(message, sender) {
       try {
         let item;
         if(state.destinationId) {
-          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          const dir=await captureDirectory(state);
           item=await notesOutput.writeFile(dir,`${state.nextNumber}.png`,message.dataUrl,async()=>{await getJob(message,sender);});
         } else {
           downloadId = await chrome.downloads.download({url:message.dataUrl,filename:expected,conflictAction:"uniquify",saveAs:false});
@@ -401,7 +429,7 @@ async function handle(message, sender) {
       try {
         let item;
         if(state.destinationId) {
-          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          const dir=await captureDirectory(state);
           item=await notesOutput.writeFile(dir,"notes.pdf",message.dataUrl,async()=>{await getJob(message,sender);});
         } else {
           downloadId=await chrome.downloads.download({url:message.dataUrl,filename:`ChatGPT_Notes/${state.session}/notes.pdf`,conflictAction:"uniquify",saveAs:false});
@@ -432,7 +460,7 @@ async function handle(message, sender) {
       try {
         let item;
         if(state.destinationId) {
-          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          const dir=await captureDirectory(state);
           item=await notesOutput.writeFile(dir,name,message.dataUrl,async()=>{await getJob(message,sender);});
         } else {
           downloadId=await chrome.downloads.download({url:message.dataUrl,filename:`ChatGPT_Notes/${state.session}/${name}`,conflictAction:"uniquify",saveAs:false});
@@ -461,7 +489,7 @@ async function handle(message, sender) {
         let item;
         const url="data:text/markdown;charset=utf-8,"+encodeURIComponent(markdown);
         if(state.destinationId) {
-          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          const dir=await captureDirectory(state);
           item=await notesOutput.writeFile(dir,"notes.md",url,async()=>{await getJob(message,sender);});
         } else {
           downloadId=await chrome.downloads.download({url,filename:`ChatGPT_Notes/${state.session}/notes.md`,conflictAction:"uniquify",saveAs:false});

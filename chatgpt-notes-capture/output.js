@@ -28,10 +28,7 @@ globalThis.notesOutput = (() => {
     if(!validFolderId(id)||handle?.kind!=='directory') throw new Error('Invalid directory handle');
     await access('readwrite',store=>store.put(handle,id));
   }
-  async function directory(id) {
-    if(!validFolderId(id)) throw new Error('Invalid destination. Choose a folder again.');
-    const handle=await access('readonly',store=>store.get(id));
-    if(!handle) throw new Error('Saved folder reference is missing. Choose the folder again.');
+  async function requireWritePermission(handle) {
     if(await handle.queryPermission({mode:'readwrite'})!=='granted') {
       const error=new Error('Folder permission is missing. Open the extension and allow folder access again.');
       error.code='FOLDER_PERMISSION_REQUIRED';
@@ -39,18 +36,48 @@ globalThis.notesOutput = (() => {
     }
     return handle;
   }
+  async function directory(id) {
+    if(!validFolderId(id)) throw new Error('Invalid destination. Choose a folder again.');
+    const handle=await access('readonly',store=>store.get(id));
+    if(!handle) throw new Error('Saved folder reference is missing. Choose the folder again.');
+    return requireWritePermission(handle);
+  }
   async function lookup(id) {
     if(!validFolderId(id)) return null;
     return access('readonly',store=>store.get(id));
   }
-  async function sessionDirectory(id,session,create=false) {
+  async function sessionDirectory(id,session,create=false,rootHandle=null) {
     if(!validSession(session)) throw new Error('Invalid output session');
-    const root=await directory(id);
+    const root=rootHandle?await requireWritePermission(rootHandle):await directory(id);
     if(create) {
       try {await root.getDirectoryHandle(session);throw new Error('Output session already exists; start a new capture');}
       catch(error) {if(error.name!=='NotFoundError') throw error;}
     }
     return root.getDirectoryHandle(session,{create});
+  }
+  // Verify an actual write before taking any screenshots. The fresh session
+  // directory belongs to this job; the randomly named probe is never output.
+  async function verifyWritable(dir) {
+    const name='.notes-capture-write-check-'+crypto.randomUUID();
+    let file,writer;
+    try {
+      try {await dir.getFileHandle(name);throw new Error('Folder write-check filename already exists');}
+      catch(error) {if(error.name!=='NotFoundError') throw error;}
+      file=await dir.getFileHandle(name,{create:true});
+      writer=await file.createWritable();
+      await writer.write(new Uint8Array([0x4e,0x43]));
+      await writer.close();
+      writer=null;
+      if((await file.getFile()).size!==2) throw new Error('Folder write check returned an unexpected file size');
+    } finally {
+      if(writer) await writer.abort().catch(()=>{});
+      if(file) {
+        try {await dir.removeEntry(name);}
+        catch(error) {
+          if(error.name!=='NotFoundError') throw new Error(`Folder write check could not remove ${name}: ${error.message}. Remove this test file manually before retrying.`);
+        }
+      }
+    }
   }
   function bytesFromDataUrl(url) {
     if(typeof url!=='string') throw new Error('Invalid file data');
@@ -98,5 +125,5 @@ globalThis.notesOutput = (() => {
       throw error;
     }
   }
-  return {validSession,validFolderId,remember,lookup,directory,sessionDirectory,bytesFromDataUrl,writeFile};
+  return {validSession,validFolderId,remember,lookup,directory,requireWritePermission,sessionDirectory,verifyWritable,bytesFromDataUrl,writeFile};
 })();

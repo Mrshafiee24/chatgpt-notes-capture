@@ -1,8 +1,11 @@
-# 1.7.0-rc.1 validation evidence
+# 1.7.0-rc.2 validation evidence
 
 These are reproducible local checks of the release candidate. **No test used the user's logged-in ChatGPT tab or captured private conversation content.** The synthetic Chrome tests simulate privileged APIs; the isolated Edge fixture uses native MV3 and OPFS directory handles, not a user-selected operating-system folder. The stable baseline remains 1.6.3. Candidate publication was authorized; the remaining live checks below are required before promotion to stable.
 
 ## Browser and unit coverage
+
+- RC2 permission changes: the former START handler unconditionally closed the popup; temporary grant expiry after closure is a plausible explanation for the reported second prompt, not a confirmed native OS reproduction. Native Windows chooser automation reached the Edge folder selection dialog and populated the temporary folder path, but the dialog did not accept the selection; cancellation returned AbortError. The revised normal chosen-folder flow retains the existing popup, checks the live read/write grant at Capture, requests authorization only if missing, checks a real two-byte write and cleanup before injection, and retains active-job directory handles. Worker restart rehydrates without requesting permission. Native OS permission persistence and live capture are still acceptance gates.
+- RC1 GitHub Actions failed in the corrupt-PNG recovery test because the test asserted before the async error arrived; commit 27d3c2a waits explicitly for the terminal state. The original RC1 tag remains unchanged.
 
 - Post-RC1 SVG rendering regression (7 December 2026): reproduce a 7222px apparent overflow from an 8322px path painted in a clipped SVG inside a 1100px capture. Verify a KaTeX-style stretchy SVG wrapper, nested clipped SVG viewport, non-rendering definitions, preserved clipping when moved out of ancestor-dependent CSS, unchanged source/clone screenshot pixels, and explicit rejection of visible overflowing paths, oversized SVG viewports and ordinary clipped text. The regression uses synthetic SVG/KaTeX-like markup; the original live reply was not inspected.
 

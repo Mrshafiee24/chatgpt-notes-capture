@@ -2,7 +2,7 @@
 
 A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images, lossless PDF (with automatic volume rollover for long sessions), or both. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
-**Release status:** 1.7.0-rc.1 is a release candidate; 1.6.3 remains the stable baseline. The candidate adds lossless PDF and print-ready A4 output, a compact popup, rendering fixes, PDF recovery, optional guarded academic Markdown and improved long-session reliability. End-to-end tests use actual Chrome viewport screenshots of a synthetic ChatGPT-like academic reply; logged-in live ChatGPT acceptance remains mandatory before promoting the candidate to stable.
+**Release status:** 1.7.0-rc.2 is a release candidate; 1.6.3 remains the stable baseline. The candidate adds lossless PDF and print-ready A4 output, a compact popup, rendering fixes, PDF recovery, optional guarded academic Markdown and improved long-session reliability. End-to-end tests use actual Chrome viewport screenshots of a synthetic ChatGPT-like academic reply; logged-in live ChatGPT acceptance remains mandatory before promoting the candidate to stable.
 
 ## Install for development
 
@@ -13,6 +13,8 @@ A local-first Chrome extension for capturing rendered ChatGPT academic notes as 
 5. Choose capture scope (last reply, all loaded, or an exact loaded reply range), output format (PNG, PDF or both), and session name, then select **Capture notes**. Advanced settings contain segmentation, measured-page review, optional academic Markdown, page dimensions, padding, and PDF layout (screen or A4). The screen preset uses 1100 × 1350 px; choosing A4 sets 800 × 1130 CSS px.
 6. Under **Files and tools**, optionally select **Choose save folder** and grant write permission directly in the popup. Otherwise use Chrome downloads.
 7. Optionally enable Review measured pages first. Select pages in the review dialog and confirm. Capture pauses when the original tab is not visible or focused and resumes when you return, provided the document and viewport remain unchanged.
+
+Normal chosen-folder capture keeps the existing popup open to help retain temporary access. If the grant is missing at Capture, the same click authorizes and starts the job. A real write-and-cleanup preflight verifies the session folder before screenshots. Page review closes the popup to expose the review controls. Chrome may still expire a temporary grant.
 
 If Chrome expires the selected folder's write grant during a capture, the extension displays a `!` badge and waits rather than discarding the pending output. Open the popup, select **Allow access and resume saving**, and keep it open until the pending file is saved. The exact already-encoded file is retried in the same folder; no new screenshots are needed for that file. Keep the original ChatGPT tab open and do not reload the extension or browser while waiting. The pending file is held in memory, not persisted as a separate recovery copy. Chrome decides whether folder grants persist; use Chrome downloads instead if you prefer not to depend on folder grants.
 
@@ -89,7 +91,7 @@ See [extension documentation](chatgpt-notes-capture/README.md), [validation evid
 - `docs/RELEASING.md`: versioning, validation, packaging and publication instructions.
 - `.github/workflows/`: continuous integration and tagged GitHub Release automation.
 
-Run `python scripts/package_release.py --development` to generate and verify `dist/ChatGPT_Notes_Capture_UNRELEASED.zip` for personal validation. The versioned `python scripts/package_release.py` command builds the approved release or explicitly named candidate (currently `ChatGPT_Notes_Capture_v1.7.0-rc.1.zip`). The `dist/` folder and personal browser profiles are ignored; neither can enter the archive. See [release guide](docs/RELEASING.md) and [acceptance matrix](docs/ACCEPTANCE.md).
+Run `python scripts/package_release.py --development` to generate and verify `dist/ChatGPT_Notes_Capture_UNRELEASED.zip` for personal validation. The versioned `python scripts/package_release.py` command builds the approved release or explicitly named candidate (currently `ChatGPT_Notes_Capture_v1.7.0-rc.2.zip`). The `dist/` folder and personal browser profiles are ignored; neither can enter the archive. See [release guide](docs/RELEASING.md) and [acceptance matrix](docs/ACCEPTANCE.md).
 
 ## License
 

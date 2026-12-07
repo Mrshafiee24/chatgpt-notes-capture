@@ -15,6 +15,8 @@ window.__storage = {};
 window.__calls = [];
 window.__listeners = [];
 window.__failDestinationWrite = false;
+window.__closeCalls = 0;
+window.close = () => {window.__closeCalls++;};
 window.chrome = {
   runtime: {async sendMessage(message) {
     window.__calls.push(message);
@@ -103,19 +105,25 @@ CHECKS = r"""async () => {
   await refreshDestination();
   if(!document.querySelector('#destinationLabel').textContent.includes('Access denied'))
     throw Error('Denied access was not disclosed');
-  if(!document.querySelector('#startBtn').disabled) throw Error('Start allowed with denied access');
+  if(document.querySelector('#startBtn').textContent!=='Allow access and capture') throw Error('Missing explicit combined authorization and capture action');
   approve=false;
   document.querySelector('#allowFolderBtn').click();
   await wait();
-  if(requestCalls!==2 || !document.querySelector('#startBtn').disabled ||
+  if(requestCalls!==2 || document.querySelector('#startBtn').textContent!=='Allow access and capture' ||
      window.__storage.captureDestination.id!==chosen.id)
     throw Error('Refused permission request changed the destination');
-  approve=true;
   const startsBefore=window.__calls.filter(x=>x.type==='START').length;
   document.querySelector('#settings').dispatchEvent(new Event('submit',{cancelable:true}));
   await wait();
-  if(window.__calls.filter(x=>x.type==='START').length!==startsBefore)
+  if(window.__calls.filter(x=>x.type==='START').length!==startsBefore || requestCalls!==3)
     throw Error('Denied access launched a capture');
+  approve=true;
+  document.querySelector('#settings').dispatchEvent(new Event('submit',{cancelable:true}));
+  await wait();
+  if(window.__calls.filter(x=>x.type==='START').length!==startsBefore+1 || requestCalls!==4 || permission!=='granted')
+    throw Error('Explicit combined permission and capture failed');
+  window.__storage.captureStatus={phase:'Idle'};
+  await refresh();
   const savedHandle=handles.get(chosen.id);
   handles.delete(chosen.id);
   await refreshDestination();
@@ -172,8 +180,10 @@ CHECKS = r"""async () => {
   await wait();
   const launched=window.__calls.filter(x=>x.type==='START');
   if(launched.length!==beforeStart+1 || launched.at(-1).settings.destinationId!==chosen.id ||
-     window.__storage.captureStatus.phase!=='Preparing' || requestCalls!==2)
+     window.__storage.captureStatus.phase!=='Preparing' || requestCalls!==4)
     throw Error('Capture did not start with the authorized destination');
+  if(window.__closeCalls!==0 || document.querySelector('#folderCaptureHint').hidden)
+    throw Error('Chosen-folder capture closed its permission-bearing popup');
   window.__storage.captureStatus={phase:'Capturing'};
   await refresh();
   if(!document.querySelector('#chooseFolderBtn').disabled || !document.querySelector('#useDownloadsBtn').disabled)
@@ -190,7 +200,7 @@ CHECKS = r"""async () => {
     throw Error('Pending save must permit renewal of only the existing destination');
   document.querySelector('#allowFolderBtn').click();
   await wait();
-  if(requestCalls!==3 || permission!=='granted' || window.__storage.captureDestination.id!==chosen.id)
+  if(requestCalls!==5 || permission!=='granted' || window.__storage.captureDestination.id!==chosen.id)
     throw Error('Active save permission renewal failed');
   if(!document.querySelector('#allowFolderBtn').hidden)
     throw Error('Granted folder still asks for permission');
@@ -208,6 +218,10 @@ CHECKS = r"""async () => {
   await wait();
   if(window.__storage.captureDestination || !document.querySelector('#destinationLabel').textContent.includes('Chrome downloads'))
     throw Error('Downloads fallback failed');
+  document.querySelector('#settings').dispatchEvent(new Event('submit',{cancelable:true}));
+  await wait();
+  if(window.__closeCalls!==1 || !document.querySelector('#folderCaptureHint').hidden)
+    throw Error('Downloads capture unexpectedly retained its popup');
   if(window.__calls.some(x=>x.type==='CHOOSE_FOLDER')) throw Error('Folder flow opened another tab');
   return {pickerCalls,requestCalls,queryCalls,savedFolder:chosen.name,
     switchedToDownloads:true,openedFolderTab:false};
@@ -223,7 +237,7 @@ with sync_playwright() as pw:
         page.goto((ROOT / "popup.html").as_uri())
         checks = page.evaluate(CHECKS)
         assert checks["pickerCalls"] == 6, checks
-        assert checks["requestCalls"] == 3, checks
+        assert checks["requestCalls"] == 5, checks
         assert checks["switchedToDownloads"] and not checks["openedFolderTab"], checks
         print("Chrome mocked popup folder workflow passed:", checks)
 

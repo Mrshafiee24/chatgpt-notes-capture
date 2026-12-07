@@ -76,7 +76,13 @@ def run():
                 assert persistent == {"name": "fixture-folder", "permission": "granted", "native": True}, persistent
 
                 written = worker.evaluate("""async id => {
-                  const session=await notesOutput.sessionDirectory(id,'native_fixture',true);
+                  const root=await notesOutput.directory(id);
+                  const session=await notesOutput.sessionDirectory(id,'native_fixture',true,root);
+                  await notesOutput.verifyWritable(session);
+                  const afterProbe=[];
+                  for await(const [name] of session.entries()) afterProbe.push(name);
+                  if(afterProbe.length) throw Error('Preflight left a probe file');
+                  await notesOutput.requireWritePermission(root);
                   const png='data:image/png;base64,'+btoa('PNG fixture bytes');
                   const pdf='data:application/pdf;base64,'+btoa('%PDF-1.4 fixture');
                   const md='data:text/markdown;charset=utf-8,'+encodeURIComponent('## گفتار — Speech AI');
@@ -96,7 +102,7 @@ def run():
                   }
                   let repeatError='';
                   try{await notesOutput.writeFile(session,'1.png',png)}catch(e){repeatError=e.message}
-                  return {checked,repeatError};
+                  return {checked,repeatError,afterProbe};
                 }""", DESTINATION_ID)
                 assert len(written["checked"]) == 3, written
                 assert all(x["bytes"] == x["expected"] and x["bytes"] > 0 and x["exact"] for x in written["checked"]), written

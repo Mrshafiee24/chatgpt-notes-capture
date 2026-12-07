@@ -19,11 +19,15 @@ function fixture() {
   const requests=[];
   const badges=[];
   const opened=[],shown=[],directFiles=new Map();
+  const folderCalls={lookup:0,permission:0,session:0,probe:0,inject:0};
+  let probeHook=async()=>{};
   const notesOutput={
     validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value),
     validFolderId:value=>/^[a-f0-9-]{36}$/i.test(value),
-    async directory(){await directoryHook();return {kind:'directory',name:'Test output'};},
-    async sessionDirectory(id,session){await sessionHook(id,session);return {id,session};},
+    async directory(){folderCalls.lookup++;await directoryHook();return {kind:'directory',name:'Test output'};},
+    async requireWritePermission(handle){folderCalls.permission++;await sessionHook();return handle;},
+    async sessionDirectory(id,session){folderCalls.session++;await sessionHook(id,session);return {id,session};},
+    async verifyWritable(){folderCalls.probe++;await probeHook();},
     async writeFile(dir,name,dataUrl,beforeCommit=async()=>{}){
       if(directFiles.has(name)) throw new Error('Output file already exists');
       await beforeCommit();
@@ -42,7 +46,7 @@ function fixture() {
     storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){if(failDestinationStorage && Object.hasOwn(value,'captureDestination')) throw Error('Simulated Chrome storage error');Object.assign(storage,structuredClone(value));},async remove(key){if(failDestinationStorage && key==='captureDestination') throw Error('Simulated Chrome storage error');delete storage[key];}}},
     tabs:{async query(){return [tab];},async create(options){opened.push(options.url);return {id:2};},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,YWJj';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
     windows:{async get(){return {focused};},onFocusChanged:{addListener(fn){focusChanged=fn;}}},
-    scripting:{async executeScript(){return [{documentId:'doc'}];}},
+    scripting:{async executeScript(){folderCalls.inject++;return [{documentId:'doc'}];}},
     downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){
       const url=requests.at(-1)?.url||'';
       const payload=url.split(',')[1]||'';
@@ -57,7 +61,7 @@ function fixture() {
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,directFiles,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,badges,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setSessionHook:fn=>sessionHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  return {call,status,directFiles,folderCalls,setProbeHook:fn=>probeHook=fn,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,badges,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setSessionHook:fn=>sessionHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -164,6 +168,52 @@ test('revoked write permission blocks capture without silently switching to down
   assert.equal(f.configuredDestination().id,id);
   assert.equal(f.status(),undefined);
   assert.equal(f.requests.length,0);
+});
+test('real write preflight must finish before capture injection; failed preflight never starts screenshots',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  f.setProbeHook(async()=>{assert.equal(f.folderCalls.inject,0);throw Error('Disk not writable');});
+  assert.match((await f.call({type:'START',settings:{...settings,destinationId:id}})).error,/Disk not writable/);
+  assert.equal(f.folderCalls.probe,1);
+  assert.equal(f.folderCalls.inject,0);
+  assert.equal(f.status().phase,'Failed');
+  assert.equal(f.configuredDestination().id,id);
+  assert.equal(f.requests.length,0);
+});
+test('cancellation during the write preflight prevents capture injection',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  let release,entered;
+  const waiting=new Promise(resolve=>{release=resolve;});
+  const reached=new Promise(resolve=>{entered=resolve;});
+  f.setProbeHook(async()=>{entered();await waiting;});
+  const beginning=f.call({type:'START',settings:{...settings,destinationId:id}});
+  await reached;
+  assert.equal((await f.call({type:'CANCEL'})).ok,true);
+  release();
+  assert.match((await beginning).error,/Cancelled/);
+  assert.equal(f.folderCalls.inject,0);
+  assert.equal(f.status().phase,'Cancelled');
+  assert.equal(f.directFiles.size,0);
+});
+test('long PDF session reuses authorized root and session handles; worker restart restores once',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  await f.call({type:'START',settings:{...settings,format:'both',structured:'markdown',destinationId:id}});
+  const before={...f.folderCalls};
+  for(let n=1;n<=70;n++) {
+    if(n===36) f.boot();
+    assert.equal((await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:`ChatGPT_Notes/test/${n}.png`,height:350})).ok,true);
+  }
+  assert.equal((await f.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:70})).ok,true);
+  assert.equal((await f.job('SAVE_MARKDOWN',{content:'## Notes',hasExternalAssets:false})).ok,true);
+  assert.equal(f.folderCalls.lookup-before.lookup,1);
+  assert.equal(f.folderCalls.session-before.session,1);
+  assert.equal(f.folderCalls.probe,1);
+  assert.equal(f.directFiles.size,72);
+  assert.equal(f.requests.length,0);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:70}});
+  assert.equal(f.status().phase,'Completed');
 });
 test('permission revoked after START and before page storage never commits a page or falls back to Downloads',async()=>{
   const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';

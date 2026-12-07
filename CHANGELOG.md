@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 1.7.0-rc.2 — Folder authorization and SVG capture reliability
+
+Release candidate; stable promotion still requires native Chrome action-popup OS-folder and permission-lifetime acceptance. RC1 was tagged, but its release workflow failed before publication on a timing-sensitive corrupt-PNG test; RC2 includes the explicit asynchronous failure wait and preserves the earlier tag.
+
+- Request folder read/write access only when the live permission is missing. Combine the explicit Capture action with authorization when necessary; keep the existing action popup open during normal chosen-folder captures instead of closing it at START. Page review and Chrome downloads retain their existing close behavior. This may help retain a temporary grant but cannot prevent browser revocation.
+- Perform a real two-byte write, verification and cleanup in the new session folder before injecting capture scripts. Reuse authorized root and session handles for the active job, rehydrate after service-worker suspension, and recheck live permission without prompting. Retain the pending payload on recoverable revocation; never silently change destinations.
+- Add regressions for a failed or cancelled write preflight, 70-page chosen-folder session and worker restart, one-action renewal and capture, and retained popup. Exercise preflight against native Edge OPFS; OS-folder selection and long-lived real grants are not yet verified.
 
 - Fix false horizontal and vertical overflow errors for intentionally clipped SVG paths, including KaTeX stretchy accents and nested SVG viewports. Preserve source clipping in the capture overlay, ignore non-rendering SVG definition geometry, and use effective visible SVG bounds for pagination. Continue rejecting visible overflowing paths, oversized SVG viewports and clipped ordinary text. Add Chrome rendering and PNG/PDF capture regressions for the reported 7222px overflow at a 1100px capture width.
 

@@ -67,7 +67,9 @@ async function refreshDestination() {
   $('allowFolderBtn').hidden=!(captureDestination?.id && handle && (permission==='prompt'||permission==='denied'));
   $('allowFolderBtn').textContent=canRenewActiveFolder()?'Allow access and resume saving':'Allow folder access';
   $('useDownloadsBtn').hidden=!captureDestination?.id;
-  $('startBtn').disabled=captureActive || captureStarting || folderBusy || Boolean(captureDestination?.id && permission!=='granted');
+  const renewable=handle && (permission==='prompt'||permission==='denied');
+  $('startBtn').textContent=renewable?'Allow access and capture':'Capture notes';
+  $('startBtn').disabled=captureActive || captureStarting || folderBusy || Boolean(captureDestination?.id && permission!=='granted' && !renewable);
   updateFolderControls();
 }
 async function savePreferences() {
@@ -94,6 +96,7 @@ async function refresh() {
   $('saved').textContent = state?.count ? `${state.count} page(s) captured${outputFormat==='pdf'?'':` · ${state.files?.length||0} PNG(s) saved`}${volumeCount?` · ${volumeCount} PDF volume(s)${state.pdfSaved?' saved':' saved so far'}`:state.pdfSaved?' · PDF saved':''}${state.mdSaved?' · Markdown saved':''}` : '';
   const active=activePhases.has(state?.phase);
   captureActive=active;
+  $('folderCaptureHint').hidden=!(active && state.destinationId);
   awaitingFolderId=active && state.folderAccessRequired && state.phase!=='Cancelling'?state.destinationId:null;
   $('startBtn').disabled = active;
   $('exportBtn').disabled = active || !state?.jobId;
@@ -134,17 +137,37 @@ $('settings').addEventListener('submit',async event => {
   }
   const session = `${folder}_${new Date().toISOString().replace(/[-:.TZ]/g,'')}_${crypto.randomUUID().slice(0,8)}`;
   captureStarting=true;
+  const intendedId=selectedFolderId;
+  const intendedHandle=selectedHandle;
   $('startBtn').disabled=true;
   updateFolderControls();
   try {
+    // When Chrome already reports a renewable grant, combine the explicit
+    // Capture click with authorization, before storage or worker awaits.
+    if(intendedId) {
+      if(!intendedHandle) throw new Error('Saved folder reference is missing. Choose a folder again.');
+      // Check the live grant, not just the cached UI state. Querying does
+      // not prompt. Request only if the browser reports a missing grant.
+      if(await intendedHandle.queryPermission({mode:'readwrite'})!=='granted' &&
+         await intendedHandle.requestPermission({mode:'readwrite'})!=='granted')
+        throw new Error('Chrome did not grant write access. Capture has not started.');
+    }
     await chrome.storage.local.set({[prefsKey]:Object.fromEntries(fields.map(id=>[id,$(id).value]))});
     const {captureDestination}=await chrome.storage.local.get(destinationKey);
+    if((captureDestination?.id||null)!==intendedId) throw new Error('Save destination changed. Reopen the popup and try again.');
     if(captureDestination?.id) {
-      const handle=await notesOutput.lookup(captureDestination.id);
+      const handle=intendedHandle;
       if(!handle || await handle.queryPermission({mode:'readwrite'})!=='granted') throw new Error('Folder access is unavailable. Use Allow folder access or choose the folder again.');
     }
     await request('START',{settings:{width,maxHeight,startNumber,padding,scope:$('scope').value,rangeStart,rangeEnd,segmentation:$('segmentation').value,reviewSections:$('review').value==='on',format:$('format').value,pdfLayout:$('pdfLayout').value,structured:$('structured').value,session,destinationId:captureDestination?.id||null}});
-    window.close();
+    // The popup is a real extension-origin document. Keep it open for
+    // chosen-folder captures so a temporary Chrome grant need not lose its
+    // last visible extension document just as the long job starts. Users
+    // can still close the popup (e.g. to review pages); a revoked grant is
+    // handled by the existing resumable save protocol. Do not force a
+    // separate tab or attempt to keep permissions alive in the background.
+    if(!intendedId || $('review').value==='on') window.close();
+    else await refresh();
   } catch(error) {await refresh().catch(()=>{});$('message').textContent=error.message;}
   finally {captureStarting=false;await refreshDestination().catch(error=>{$('message').textContent=error.message;});}
 });
@@ -192,13 +215,14 @@ $('chooseFolderBtn').addEventListener('click',async()=>{
 });
 $('allowFolderBtn').addEventListener('click',async()=>{
   if(folderBusy || (captureActive && !canRenewActiveFolder()) || captureStarting || !destinationLoaded || !selectedHandle) return;
-  // requestPermission must be the first awaited action after the user click.
+  // Only the explicit Allow click can request a missing permission. The
+  // cached state controls visibility; recheck it to avoid a stale prompt.
   const handle=selectedHandle,id=selectedFolderId;
   const resuming=canRenewActiveFolder();
   folderBusy=true;
   updateFolderControls();
   try {
-    const permission=await handle.requestPermission({mode:'readwrite'});
+    const permission=await handle.queryPermission({mode:'readwrite'})==='granted'?'granted':await handle.requestPermission({mode:'readwrite'});
     if(!resuming) await ensureNoActiveCapture();
     const current=(await chrome.storage.local.get(destinationKey))[destinationKey];
     if(current?.id!==id) throw new Error('The selected destination changed. Check the folder again.');

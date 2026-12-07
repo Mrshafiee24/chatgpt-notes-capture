@@ -161,7 +161,8 @@
           ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY+padding,settings.width,part.height);
         }
         await waitVisible();
-        if (pdfWriter) await pdfWriter.addCanvas(canvas,settings.width,pageHeight);
+        // In combined mode write the recoverable PNG before encoding its PDF
+        // page. A size-limit or memory failure must not discard this page.
         let png = null;
         if (settings.format!=='pdf') {
           if (pdfScale===1) {
@@ -179,10 +180,12 @@
             pngCanvas.width=pngCanvas.height=0;
           }
         }
-        canvas.width = canvas.height = 0;
         if (png) {
           await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
-        } else {
+        }
+        if (pdfWriter) await pdfWriter.addCanvas(canvas,settings.width,pageHeight);
+        canvas.width = canvas.height = 0;
+        if (!png) {
           await rpc('REGISTER_PAGE', {number:sequence,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
         }
         results.push({number: sequence, height: pageHeight, forcedSplit: plan.forced});
@@ -198,13 +201,47 @@
     const dialog=document.createElement('div');dialog.style.cssText='background:#20252d;color:white;width:min(540px,90vw);max-height:85vh;overflow:auto;padding:24px;border-radius:12px;box-sizing:border-box;';
     dialog.setAttribute('role','dialog');dialog.setAttribute('aria-modal','true');dialog.setAttribute('aria-label','Review capture pages');
     const title=document.createElement('h2');title.textContent=`Review reply ${replyNumber}`;dialog.append(title);
-    const help=document.createElement('p');help.textContent='Choose pages to export. Click a page label to inspect its position. Selected pages are numbered consecutively from 1 across this session.';dialog.append(help);
+    const help=document.createElement('p');help.textContent='Choose pages to export. Inspect the start and end of any page before confirming. Selected pages are numbered consecutively from 1 across this session.';dialog.append(help);
+    const forcedCount=plans.filter(plan=>plan.forced).length;
+    if(forcedCount) {
+      const warning=document.createElement('p');
+      warning.setAttribute('role','alert');
+      warning.style.cssText='padding:10px;border:1px solid #e8ad51;background:#553d1a;color:#fff4d9;border-radius:6px;';
+      warning.textContent=`Warning: ${forcedCount} forced split(s) cross oversized content. Inspect both ends of those pages carefully.`;
+      dialog.append(warning);
+    }
+    const previewInfo=document.createElement('p');
+    previewInfo.setAttribute('role','status');
+    previewInfo.style.cssText='color:#dbeafe;font-size:12px;';
+    previewInfo.textContent='Select a page preview. The content is shown behind this panel.';
+    dialog.append(previewInfo);
     const list=document.createElement('div');
     const checks=[];
     const confirm=document.createElement('button');confirm.type='button';confirm.style.cssText='padding:12px;background:#1664b4;color:white;border:0;border-radius:6px;margin:8px;';
     const refresh=()=>{const count=checks.filter(c=>c.checked).length;confirm.textContent=`Capture ${count} selected pages`;confirm.disabled=count===0;};
     const toggle=document.createElement('button');toggle.type='button';toggle.textContent='Select / clear all';toggle.onclick=()=>{const next=!checks.every(c=>c.checked);checks.forEach(c=>c.checked=next);refresh();};dialog.append(toggle);
-    plans.forEach((plan,i)=>{const row=document.createElement('div');row.style.cssText='display:flex;gap:8px;align-items:center;margin:6px 0';const check=document.createElement('input');check.type='checkbox';check.checked=true;check.setAttribute('aria-label',`Include page ${i+1}`);check.onchange=refresh;checks.push(check);const button=document.createElement('button');button.type='button';button.textContent=`Page ${i+1}: ${plan.end-plan.start+2*padding}px${plan.forced?' — forced split':''}`;button.style.cssText='flex:1;text-align:left;padding:10px;background:#374151;color:white;border:1px solid #64748b;border-radius:6px;';button.addEventListener('click',()=>{content.style.transform=`translateY(-${plan.start}px)`;panel.style.background='#1118';dialog.style.marginLeft='auto';});row.append(check,button);list.append(row);});dialog.append(list);refresh();
+    plans.forEach((plan,i)=>{
+      const row=document.createElement('div');
+      row.style.cssText='display:flex;gap:6px;align-items:center;margin:6px 0;flex-wrap:wrap';
+      const check=document.createElement('input');check.type='checkbox';check.checked=true;
+      check.setAttribute('aria-label',`Include page ${i+1}`);check.onchange=refresh;checks.push(check);
+      const label=document.createElement('span');label.textContent=`Page ${i+1} · ${plan.end-plan.start+2*padding}px${plan.forced?' · FORCED SPLIT':''}`;
+      label.style.cssText='flex:1;min-width:130px;color:white';
+      const inspect=(position)=>{
+        const viewportHeight=window.innerHeight;
+        const y=position==='end'?Math.max(plan.start,plan.end-viewportHeight):plan.start;
+        content.style.transform=`translateY(-${y}px)`;
+        panel.style.background='#1118';dialog.style.marginLeft='auto';
+        previewInfo.textContent=`Page ${i+1} · ${position==='end'?'end':'start'} preview · captured CSS pixels ${plan.start}–${plan.end}${plan.forced?' · forced split warning':''}`;
+      };
+      for(const position of ['start','end']) {
+        const button=document.createElement('button');button.type='button';button.textContent=position==='start'?'Inspect start':'Inspect end';
+        button.setAttribute('aria-label',`Inspect ${position} of page ${i+1}`);
+        button.style.cssText='padding:8px;background:#374151;color:white;border:1px solid #64748b;border-radius:6px;';
+        button.addEventListener('click',()=>inspect(position));row.append(button);
+      }
+      row.prepend(check,label);list.append(row);
+    });dialog.append(list);refresh();
     const cancel=document.createElement('button');cancel.textContent='Cancel';cancel.style.cssText='padding:12px;background:#374151;color:white;border:0;border-radius:6px;margin:8px;';dialog.append(confirm,cancel);panel.append(dialog);overlay.append(panel);
     try {return await new Promise((resolve,reject)=>{const stop=()=>{clearInterval(timer);reject(new Error('Cancelled'));};const timer=setInterval(()=>{if(cancelled||!overlay.isConnected)stop();},200);confirm.onclick=()=>{const selected=plans.filter((_,i)=>checks[i].checked);if(!selected.length)return;clearInterval(timer);resolve(selected);};cancel.onclick=()=>{cancelled=true;stop();};confirm.focus();});}
     finally {panel.remove();content.style.transform='none';}
@@ -215,6 +252,10 @@
     const range=settings.scope==='range'?{start:settings.rangeStart,end:settings.rangeEnd}:null;
     const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');},undefined,undefined,range);
     const verify = () => notesConversation.assertUnchanged(selected,settings.scope,range);
+    // Validate semantic conversion before spending time taking screenshots.
+    // Unsupported KaTeX, charts or tables must never silently lose content.
+    const markdown=settings.structured==='markdown'?notesStructured.serialize(selected):null;
+    if(markdown && new TextEncoder().encode(markdown.text).length>5*1024*1024) throw new Error('Markdown exceeds 5 MiB. Use PNG/PDF or select fewer replies.');
     let number = settings.startNumber;
     let forcedSplits = 0;
     await rpc('SET_STATUS', {status: {phase:'Capturing', count:0, totalReplies:selected.length,loadedReplies:loaded, message:`Capturing ${selected.length} of ${loaded} loaded replies; full conversation coverage unknown`}});
@@ -233,6 +274,10 @@
       await rpc('SET_STATUS',{status:{phase:'Saving',message:`Building PDF (${number-settings.startNumber} pages)`}});
       await rpc('SAVE_PDF',{dataUrl:pdfWriter.toDataUrl(),pageCount:number-settings.startNumber});
     }
+    if(markdown) {
+      await rpc('SET_STATUS',{status:{phase:'Saving',message:'Saving academic Markdown'}});
+      await rpc('SAVE_MARKDOWN',{content:markdown.text,hasExternalAssets:markdown.hasExternalAssets});
+    }
     return {count:number-settings.startNumber, forcedSplits, replies:selected.length,loaded};
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -240,7 +285,7 @@
     if (message.type !== 'START_CAPTURE') return;
     if (running) {sendResponse({error:'Capture already active'});return;}
     const settings = message.settings;
-    if (!settings || !['all','last','range'].includes(settings.scope) || (settings.scope==='range' && (!Number.isInteger(settings.rangeStart) || !Number.isInteger(settings.rangeEnd) || settings.rangeStart<1 || settings.rangeEnd<settings.rangeStart || settings.rangeEnd>10000)) || !Number.isInteger(settings.width) || settings.width < 500 || settings.width > 2200 || !Number.isInteger(settings.maxHeight) || settings.maxHeight < 300 || settings.maxHeight > 5000 || !Number.isInteger(settings.startNumber) || settings.startNumber < 1 || settings.startNumber > 999999 || !/^[a-zA-Z0-9_-]+$/.test(settings.session)) {
+    if (!settings || !['all','last','range'].includes(settings.scope) || (settings.structured && !['none','markdown'].includes(settings.structured)) || (settings.scope==='range' && (!Number.isInteger(settings.rangeStart) || !Number.isInteger(settings.rangeEnd) || settings.rangeStart<1 || settings.rangeEnd<settings.rangeStart || settings.rangeEnd>10000)) || !Number.isInteger(settings.width) || settings.width < 500 || settings.width > 2200 || !Number.isInteger(settings.maxHeight) || settings.maxHeight < 300 || settings.maxHeight > 5000 || !Number.isInteger(settings.startNumber) || settings.startNumber < 1 || settings.startNumber > 999999 || !/^[a-zA-Z0-9_-]+$/.test(settings.session)) {
       sendResponse({error:'Invalid capture settings'});return;
     }
     if (typeof message.jobId !== 'string') {sendResponse({error:'Missing job ID'});return;}

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Add near-real Chrome end-to-end screenshot capture regressions for PNG/PDF/both, RTL academic content, page review, forced-split warnings, cancellation, pause and PDF save/compression failures.
+- Independently decode and rasterize Screen/A4 PDFs through Chrome PDFium and compare rendered pixels against the original PNG; benchmark 5/20/50-page A4 encoding time and process/JS memory.
+- Retain completed PNG pages before attempting each corresponding PDF page; add a 15-minute MV3 watchdog for stalled jobs and a shorter cancellation timeout without terminating intentionally paused sessions. Avoid watchdog/download races and record Chrome restart/extension-update failures in recent session history.
+- Add optional, guarded academic Markdown export for RTL text, headings, lists, tables, code, images and annotated TeX equations, with explicit rejection of unsupported or CSS-generated content; preserve PNG/PDF behavior and verify UTF-8 output in both destination modes.
+- Improve measured-page review with start/end inspection and visible forced-split warnings; add test coverage for page deselection and consecutive numbering.
+- Expand CI with installed-Chrome browser regressions and keep CI-generated ZIP explicitly named UNRELEASED.
 - Prevent silent vertical cropping from collapsed margins or child overflow; fail explicitly if content extends past measured capture boundaries.
 - Preserve computed pseudo-element content, Markdown checklist state and intended image crops; composite translucent backgrounds onto opaque page colors.
 - Simplify the capture popup: one primary action and advanced settings hidden by default. Add print-ready A4 PDF layout and an A4 capture preset.

@@ -5,6 +5,9 @@ importScripts("output.js");
 
 const STATUS_KEY = "captureStatus";
 const HISTORY_KEY = "captureHistory";
+const WATCHDOG_ALARM = "notesCaptureStallCheck";
+const WATCHDOG_STALE_MS = 15 * 60 * 1000;
+const CANCEL_STALE_MS = 2 * 60 * 1000;
 const ACTIVE = new Set(["Preparing", "Capturing", "Saving", "Paused", "Cancelling"]);
 // In-memory epoch invalidates a screenshot even if the user switches away
 // and back before captureVisibleTab resolves.
@@ -77,8 +80,36 @@ async function terminate(id, phase, message) {
   await rememberSession(updated).catch(()=>{});
   return updated;
 }
+async function checkStalledJob(now = Date.now()) {
+  const state=await readStatus();
+  if(!ACTIVE.has(state.phase) || state.phase==="Paused") return false;
+  const updated=Date.parse(state.updatedAt||state.startedAt||'');
+  if(!Number.isFinite(updated)) return false;
+  const limit=state.phase==="Cancelling"?CANCEL_STALE_MS:WATCHDOG_STALE_MS;
+  if(now-updated<limit) return false;
+  let interruptedDownloadId=null;
+  const ended=await updateJob(state.jobId,current=>{
+    const touched=Date.parse(current.updatedAt||current.startedAt||'');
+    if(current.phase==="Paused" || !Number.isFinite(touched) || now-touched<limit) return null;
+    // Cancel only the download belonging to the job that actually transitioned
+    // to Failed/Cancelled. Never cancel a transfer on an initial stale read.
+    interruptedDownloadId=current.downloadId;
+    return {...current,phase:current.phase==="Cancelling"?"Cancelled":"Failed",
+      downloadPending:false,pdfPending:false,downloadId:null,
+      message:current.phase==="Cancelling"?'Capture cancellation timed out':'Capture stalled or its Chrome worker was interrupted; completed PNGs remain available for recovery'};
+  }).catch(()=>null);
+  if(ended && !ACTIVE.has(ended.phase)) {
+    if(Number.isInteger(interruptedDownloadId)) await chrome.downloads.cancel(interruptedDownloadId).catch(()=>{});
+    await rememberSession(ended).catch(()=>{});
+  }
+  return !!ended && !ACTIVE.has(ended.phase);
+}
+chrome.alarms?.onAlarm?.addListener(alarm=>{if(alarm.name===WATCHDOG_ALARM) void checkStalledJob();});
+// Chrome MV3 can terminate the service worker between content messages.
+// Alarms survive worker suspension and prevent indefinite ghost captures.
+try {void Promise.resolve(chrome.alarms?.create(WATCHDOG_ALARM,{periodInMinutes:1})).catch(()=>{});} catch {}
 function validSettings(s) {
-  return s && ["all","last","range"].includes(s.scope) && (s.scope!=="range" || (Number.isInteger(s.rangeStart) && Number.isInteger(s.rangeEnd) && s.rangeStart>=1 && s.rangeEnd>=s.rangeStart && s.rangeEnd<=10000)) && (!s.format || ["png","pdf","both"].includes(s.format)) && (!s.pdfLayout || ["screen","a4"].includes(s.pdfLayout)) && Number.isInteger(s.width) && s.width >= 500 && s.width <= 2200 && Number.isInteger(s.maxHeight) && s.maxHeight >= 300 && s.maxHeight <= 5000 && Number.isInteger(s.startNumber) && s.startNumber >= 1 && s.startNumber <= 999999 && typeof s.session === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(s.session);
+  return s && ["all","last","range"].includes(s.scope) && (s.scope!=="range" || (Number.isInteger(s.rangeStart) && Number.isInteger(s.rangeEnd) && s.rangeStart>=1 && s.rangeEnd>=s.rangeStart && s.rangeEnd<=10000)) && (!s.structured || ["none","markdown"].includes(s.structured)) && (!s.format || ["png","pdf","both"].includes(s.format)) && (!s.pdfLayout || ["screen","a4"].includes(s.pdfLayout)) && Number.isInteger(s.width) && s.width >= 500 && s.width <= 2200 && Number.isInteger(s.maxHeight) && s.maxHeight >= 300 && s.maxHeight <= 5000 && Number.isInteger(s.startNumber) && s.startNumber >= 1 && s.startNumber <= 999999 && typeof s.session === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(s.session);
 }
 function pageDetails(message,number) {
   return {number,width:Number.isInteger(message.width)?message.width:null,height:Number.isInteger(message.height)?message.height:null,reply:Number.isInteger(message.reply)?message.reply:null,page:Number.isInteger(message.page)?message.page:null,forcedSplit:message.forcedSplit===true};
@@ -117,12 +148,13 @@ async function start(settings) {
   const jobId = crypto.randomUUID();
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
-    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfSaved:false, completedReplies:0, message:"Starting capture"});
+    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",structured:settings.structured||"none",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfSaved:false, mdSaved:false, completedReplies:0, message:"Starting capture"});
   });
   try {
     if(destination) await notesOutput.sessionDirectory(destination.id,settings.session,true);
     const scripts=["segment.js","render.js","conversation.js"];
     if(format!=="png") scripts.push("pdf.js");
+    if(settings.structured==="markdown") scripts.push("structured.js");
     scripts.push("content.js");
     const [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:scripts});
     if (!injection?.documentId) throw new Error("Unable to identify capture document");
@@ -164,7 +196,7 @@ async function handle(message, sender) {
         await chrome.tabs.create({url:chrome.runtime.getURL(`folder.html?session=${encodeURIComponent(state.session)}&destinationId=${encodeURIComponent(state.destinationId)}`)});
         return {ok:true};
       }
-      const last=state.pdf || state.files?.at(-1);
+      const last=state.pdf || state.files?.at(-1) || state.markdown;
       if(!Number.isInteger(last?.downloadId)) throw new Error("No completed Chrome download is available yet.");
       await chrome.downloads.show(last.downloadId);return {ok:true};
     }
@@ -173,7 +205,7 @@ async function handle(message, sender) {
       const state=await readStatus();
       if (!state.jobId || ACTIVE.has(state.phase)) throw new Error("Finish or cancel the current capture before exporting its manifest");
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(state.session || "")) throw new Error("No valid capture session available");
-      const manifest={schemaVersion:2,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},pageCount:state.count,imageCount:(state.files||[]).length,files:(state.files||[]).map(({downloadId,...file})=>file),pages:state.pages||[],pdf:state.pdf?{filename:state.pdf.filename,bytes:state.pdf.bytes}:null};
+      const manifest={schemaVersion:3,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},pageCount:state.count,imageCount:(state.files||[]).length,files:(state.files||[]).map(({downloadId,...file})=>file),pages:state.pages||[],pdf:state.pdf?{filename:state.pdf.filename,bytes:state.pdf.bytes}:null,markdown:state.markdown?{filename:state.markdown.filename,bytes:state.markdown.bytes,hasExternalAssets:state.markdown.hasExternalAssets}:null};
       // Intentionally exclude conversation URLs, text, tab/document IDs and local absolute paths.
       const dataUrl="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(manifest,null,2));
       if(state.destinationId) {
@@ -284,6 +316,34 @@ async function handle(message, sender) {
         throw error;
       }
     }
+    case "SAVE_MARKDOWN": {
+      if(state.settings?.structured!=="markdown") throw new Error("Markdown output is not enabled");
+      const markdown=message.content;
+      if(typeof markdown!=="string" || !markdown.trim() || new TextEncoder().encode(markdown).length>5*1024*1024 || typeof message.hasExternalAssets!=="boolean") throw new Error("Invalid Markdown or maximum 5 MiB export size exceeded");
+      await updateJob(state.jobId,s=>{
+        if(s.phase==="Cancelling" || s.downloadPending || s.pdfPending || s.mdPending || s.mdSaved) throw new Error("Markdown save is no longer available");
+        return {...s,phase:"Saving",mdPending:true,message:"Saving notes.md"};
+      });
+      let downloadId;
+      try {
+        let item;
+        const url="data:text/markdown;charset=utf-8,"+encodeURIComponent(markdown);
+        if(state.destinationId) {
+          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          item=await notesOutput.writeFile(dir,"notes.md",url,async()=>{await getJob(message,sender);});
+        } else {
+          downloadId=await chrome.downloads.download({url,filename:`ChatGPT_Notes/${state.session}/notes.md`,conflictAction:"uniquify",saveAs:false});
+          await updateJob(state.jobId,s=>({...s,downloadId}));
+          item=await waitForDownload(downloadId,state.jobId);
+        }
+        await updateJob(state.jobId,s=>({...s,mdPending:false,downloadId:null,mdSaved:true,markdown:{filename:"notes.md",downloadId:downloadId??null,bytes:item.fileSize??null,hasExternalAssets:message.hasExternalAssets},message:"Saved notes.md"}));
+        return {ok:true,downloadId};
+      } catch(error) {
+        if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
+        await updateJob(state.jobId,s=>({...s,mdPending:false,downloadId:null})).catch(()=>{});
+        throw error;
+      }
+    }
     case "SET_STATUS": {
       const {phase,message:detail,totalReplies,loadedReplies,completedReplies,currentReplyPages,currentReplyDone} = message.status || {};
       if (!["Capturing","Saving"].includes(phase)) throw new Error("Invalid progress phase");
@@ -297,7 +357,7 @@ async function handle(message, sender) {
       const {phase,count,message:detail} = message.result || {};
       if (!["Completed","Failed","Cancelled"].includes(phase)) throw new Error("Invalid terminal phase");
       const finished=await updateJob(state.jobId,s=>{
-        const incomplete=s.downloadPending || s.pdfPending || count!==s.count || s.count<1 || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
+        const incomplete=s.downloadPending || s.pdfPending || s.mdPending || count!==s.count || s.count<1 || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.settings?.structured==="markdown" && !s.mdSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
         const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && incomplete ? "Failed" : phase;
         return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Output count or PDF completion mismatch" : String(detail || finalPhase)};
       });
@@ -320,6 +380,16 @@ async function invalidateTab(tabId, reason) {
 }
 chrome.tabs.onRemoved.addListener(tabId=>{void invalidateTab(tabId,"Capture tab closed");});
 chrome.tabs.onUpdated.addListener((tabId,change)=>{if(change.status === "loading" || change.url) void invalidateTab(tabId,"Capture tab navigated or reloaded");});
-chrome.runtime.onStartup.addListener(()=>{void transaction(async()=>{const s=await readStatus();if(ACTIVE.has(s.phase)) await writeStatus({...s,phase:"Failed",message:"Chrome restarted during capture"});});});
-chrome.runtime.onInstalled.addListener(()=>{void transaction(async()=>{const s=await readStatus();if(ACTIVE.has(s.phase)) await writeStatus({...s,phase:"Failed",message:"Extension updated during capture"});});});
+async function finalizeInterruptedStartup(reason) {
+  const ended=await transaction(async()=>{
+    const state=await readStatus();
+    if(!ACTIVE.has(state.phase)) return null;
+    const next={...state,phase:"Failed",downloadPending:false,pdfPending:false,mdPending:false,downloadId:null,message:reason};
+    await writeStatus(next);
+    return next;
+  });
+  if(ended) await rememberSession(ended).catch(()=>{});
+}
+chrome.runtime.onStartup.addListener(()=>{void finalizeInterruptedStartup("Chrome restarted during capture").catch(()=>{});});
+chrome.runtime.onInstalled.addListener(()=>{void finalizeInterruptedStartup("Extension updated during capture").catch(()=>{});});
 }

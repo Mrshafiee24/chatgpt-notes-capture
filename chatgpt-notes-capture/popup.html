@@ -14,9 +14,10 @@
       <button type="button" class="secondary" id="presetBtn">Reset academic screen preset</button>
       <label>Segmentation<select id="segmentation"><option value="sections">Academic sections (H2)</option><option value="height">Automatic height</option></select></label>
       <label>Page review<select id="review"><option value="off">Capture immediately</option><option value="on">Review measured pages first</option></select></label>
+      <label>Structured notes<select id="structured"><option value="none">Images and PDF only</option><option value="markdown">Also save academic Markdown (.md)</option></select></label>
       <div class="row"><label>Width (CSS px)<input id="width" type="number" min="500" max="2200" value="1100" required></label><label>Max height (CSS px)<input id="height" type="number" min="300" max="5000" value="1350" required></label></div>
       <label>Page padding<select id="padding"><option value="0">None</option><option value="16">16 px</option><option value="24" selected>24 px</option><option value="32">32 px</option></select></label>
-      <p class="help">A4 preset: 800 × 1130 CSS px. PDF retains available screenshot pixels up to 2× and remains image based.</p>
+      <p class="help">A4 preset: 800 × 1130 CSS px. PDF retains available screenshot pixels up to 2× and remains image based. Markdown preserves text, headings and supported equations, but external images may require connectivity; unsupported elements produce an explicit error.</p>
     </details>
   </form>
   <section class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><progress id="progress" max="1" value="0" aria-label="Completed replies"></progress><small id="replies"></small><small id="saved"></small></section>

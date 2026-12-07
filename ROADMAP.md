@@ -17,3 +17,11 @@ Work on one milestone at a time. Record implemented, statically validated, funct
 ## 1.6.1 release gate
 
 Implementation through M5 is available in 1.6.1, including measured-page review and selection. Automated validation passed and the user reported successful practical RC1 acceptance. M6 sign-off is limited to this evidence; detailed per-case live logs and a broader browser matrix remain future validation work. Manual cut adjustment, theme conversion and ZIP output remain deferred. Image-only PDF output is implemented as an unreleased change awaiting live validation before publication.
+
+## Current unreleased development — post `e57348e`
+
+The next version now includes a Screen/A4 image-PDF writer, lossless high-density pages, PNG+PDF recovery, local Markdown export with refusal of unsupported semantic content, minimal capture controls, page-range selection, session history, improved forced-split review and a Chrome MV3 stalled-job watchdog. A near-real Chrome E2E test uses actual browser screenshots from a synthetic academic conversation. Independent PDFium Screen/A4 rasterization and 5/20/50-page processing benchmarks are recorded in `docs/VALIDATION.md`.
+
+**Remaining release gate:** confirm real logged-in ChatGPT selectors and complex Persian/KaTeX rendering, actual Chrome Downloads and authorized-folder permissions, a second external PDF viewer, and end-to-end memory for long conversations. Do not tag or publish before the user explicitly accepts the live results.
+
+Standalone HTML and searchable text-PDF remain research candidates. Their implementation requires reliable resource packaging, CSS isolation, Persian logical text order and formula fidelity. Until those are verified, the image-based PDF is the reliable appearance-preserving output and Markdown is an optional semantic supplement.

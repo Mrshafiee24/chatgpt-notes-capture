@@ -20,10 +20,29 @@ jobs:
           done
       - name: Validate manifest and assets
         run: |
-          node -e 'const fs=require("node:fs"); const p="chatgpt-notes-capture/"; const m=JSON.parse(fs.readFileSync(p+"manifest.json","utf8")); if(m.manifest_version!==3) throw Error("Expected MV3"); for(const f of [m.background.service_worker,m.action.default_popup,"content.js","segment.js","render.js","conversation.js","popup.js","styles.css","output.js","pdf.js","folder.html","folder.js","converter.html","converter.js"]) if(!fs.existsSync(p+f)) throw Error("Missing asset: "+f);'
+          node -e 'const fs=require("node:fs"); const p="chatgpt-notes-capture/"; const m=JSON.parse(fs.readFileSync(p+"manifest.json","utf8")); if(m.manifest_version!==3) throw Error("Expected MV3"); for(const f of [m.background.service_worker,m.action.default_popup,"content.js","segment.js","render.js","conversation.js","structured.js","popup.js","styles.css","output.js","pdf.js","folder.html","folder.js","converter.html","converter.js"]) if(!fs.existsSync(p+f)) throw Error("Missing asset: "+f);'
       - name: Unit tests
         run: node --test chatgpt-notes-capture/tests/*.test.js
       - name: Validate release package
         run: |
-          python scripts/package_release.py
-          python scripts/package_release.py --check
+          python scripts/package_release.py --development
+          python scripts/package_release.py --development --check
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Install browser test dependencies
+        run: |
+          python -m pip install playwright pillow psutil
+          python -m playwright install --with-deps chrome
+      - name: Run installed-Chrome rendering and capture regressions
+        run: |
+          python chatgpt-notes-capture/tests/render_fixture.py
+          python chatgpt-notes-capture/tests/conversation_fixture.py
+          python chatgpt-notes-capture/tests/pdf_fixture.py
+          python chatgpt-notes-capture/tests/structured_fixture.py
+          python chatgpt-notes-capture/tests/pdf_visual_fixture.py
+          python chatgpt-notes-capture/tests/e2e_capture_fixture.py

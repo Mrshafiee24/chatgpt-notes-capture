@@ -66,7 +66,7 @@ globalThis.notesPdf = (() => {
         throw error;
       }
       if (this.compressedBytes + compressed.length > MAX_COMPRESSED_BYTES) {
-        throw new Error('PDF size exceeds the 32 MiB safety limit. Capture fewer pages per session.');
+        throw new Error('PDF exceeds the 32 MiB compressed-image limit. In PNG + PDF mode the saved numbered PNGs remain available; select fewer replies or rebuild a smaller PDF from those pages. PDF-only capture has no durable page backup.');
       }
       this.compressedBytes += compressed.length;
       this.pages.push({width,height,cssWidth,cssHeight,compressed});

@@ -38,3 +38,13 @@ test('direct output saves PDF bytes without overwriting existing files',async()=
   await assert.rejects(api.writeFile(dir,'notes.pdf',bytes),/already exists/);
   await assert.rejects(api.writeFile(dir,'../notes.pdf',bytes),/filename/);
 });
+test('direct Markdown writes retain mixed Persian/English UTF-8 bytes and reject traversal',async()=>{
+  const {dir,files}=fixture();
+  const note='## Speech AI — تشخیص گفتار\n\n$\\nabla_\\theta J$\n';
+  const dataUrl='data:text/markdown;charset=utf-8,'+encodeURIComponent(note);
+  const saved=await api.writeFile(dir,'notes.md',dataUrl);
+  assert.equal(saved.fileSize,Buffer.byteLength(note));
+  assert.equal(Buffer.from(files.get('notes.md')).toString('utf8'),note);
+  await assert.rejects(api.writeFile(dir,'notes.md',dataUrl),/already exists/);
+  await assert.rejects(api.writeFile(dir,'../notes.md',dataUrl),/filename/);
+});

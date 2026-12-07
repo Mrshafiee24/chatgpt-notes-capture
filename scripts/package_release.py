@@ -17,6 +17,7 @@ RUNTIME_FILES = (
     "background.js",
     "content.js",
     "conversation.js",
+    "structured.js",
     "folder.html",
     "folder.js",
     "output.js",

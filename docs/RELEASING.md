@@ -10,17 +10,23 @@ Local browser profiles, captured academic notes, previous ZIP files, and generat
 
 Requires Node.js 22+, Python 3.10+ and, for the optional browser fixtures, Playwright and installed Google Chrome.
 
+Browser dependencies: `python -m pip install playwright pillow psutil`. Chrome is expected to be installed; automated CI installs it explicitly with Playwright.
+
 ```powershell
 Get-ChildItem .\chatgpt-notes-capture\*.js | ForEach-Object { node --check $_.FullName; if ($LASTEXITCODE -ne 0) { throw $_.Name } }
 node --test .\chatgpt-notes-capture\tests\*.test.js
 python .\chatgpt-notes-capture\tests\render_fixture.py
 python .\chatgpt-notes-capture\tests\conversation_fixture.py
 python .\chatgpt-notes-capture\tests\pdf_fixture.py
+python .\chatgpt-notes-capture\tests\structured_fixture.py
+python .\chatgpt-notes-capture\tests\pdf_visual_fixture.py
+python .\chatgpt-notes-capture\tests\e2e_capture_fixture.py
+python .\chatgpt-notes-capture\tests\pdf_benchmark.py
 python .\scripts\package_release.py --development
 python .\scripts\package_release.py --development --check
 ```
 
-The automated tests and fixtures do not replace practical acceptance on the real ChatGPT UI. Note any unverified behavior in release notes.
+The E2E fixture runs the shipping capture code against a synthetic Persian ChatGPT-like page, takes real Chrome screenshots through Playwright and simulates privileged extension APIs. It does not test the actual logged-in account, real Chrome downloads completion or File System Access permission grants. PDFium visual checks are independent of the project's PDF encoder but use Chrome's embedded PDF viewer, not a second application. The benchmark measures encoding and sampled Chrome process RSS, not end-to-end screenshot/download time. Note unverified behavior in release notes.
 
 ## Package
 
@@ -31,7 +37,7 @@ For user installation, unzip and select the contained `chatgpt-notes-capture/` f
 ## Publish
 
 1. Review `git status`, `git diff`, release notes and recent Git history. Verify the manifest version matches `CHANGELOG.md` and the planned tag.
-   Complete the [acceptance matrix](ACCEPTANCE.md) with actual results from the user's logged-in Chrome session before treating this build as release-ready.
+   Complete the [acceptance matrix](ACCEPTANCE.md) and read the [validation evidence](VALIDATION.md). Record actual results from the user's logged-in Chrome session before treating this build as release-ready.
 2. Run the checks and build the ZIP locally. Commit and push the verified changes to `main` through the repository's normal review or merge process.
 3. After the new commit reaches `main`, create and push an annotated `vX.Y.Z` tag pointing to that commit.
 4. `.github/workflows/release.yml` revalidates the code, checks the tag against the manifest, rebuilds the ZIP and publishes a GitHub Release with that ZIP attached. Verify its Actions run and the published release assets before reporting publication complete.

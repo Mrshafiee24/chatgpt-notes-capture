@@ -4,7 +4,7 @@
   "version": "1.6.3",
   "minimum_chrome_version": "106",
   "description": "Save rendered ChatGPT notes locally as PNG images or PDF documents.",
-  "permissions": ["activeTab", "scripting", "downloads", "storage"],
+  "permissions": ["activeTab", "scripting", "downloads", "storage", "alarms"],
   "host_permissions": ["https://chatgpt.com/*"],
   "background": {"service_worker": "background.js"},
   "action": {"default_popup": "popup.html", "default_title": "Capture notes"}

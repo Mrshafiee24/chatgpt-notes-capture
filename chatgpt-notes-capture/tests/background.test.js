@@ -15,12 +15,28 @@ function fixture() {
   const storage = {};
   let state = 'complete', listener, focused = true, ack = {ok:true}, removed;
   let downloadCalls = 0;
-  let activated, focusChanged, captureHook=()=>{};
+  let activated, focusChanged, alarmListener, startupListener, installedListener, captureHook=()=>{};
   const requests=[];
-  const opened=[],shown=[];
+  const opened=[],shown=[],directFiles=new Map();
+  const notesOutput={
+    validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value),
+    validFolderId:value=>/^[a-f0-9-]{36}$/i.test(value),
+    async directory(){return {kind:'directory'};},
+    async sessionDirectory(id,session){return {id,session};},
+    async writeFile(dir,name,dataUrl,beforeCommit=async()=>{}){
+      if(directFiles.has(name)) throw new Error('Output file already exists');
+      await beforeCommit();
+      const value=dataUrl.split(',')[1];
+      const bytes=Buffer.byteLength(dataUrl.startsWith('data:text/')?decodeURIComponent(value):value);
+      await beforeCommit();
+      directFiles.set(name,dataUrl);
+      return {filename:name,fileSize:bytes};
+    }
+  };
   const event = () => ({addListener(){}});
   const chrome = {
-    runtime:{id:'ext',getURL:path=>`chrome-extension://ext/${path}`,onMessage:{addListener(fn){listener=fn;}},onStartup:event(),onInstalled:event()},
+    runtime:{id:'ext',getURL:path=>`chrome-extension://ext/${path}`,onMessage:{addListener(fn){listener=fn;}},onStartup:{addListener(fn){startupListener=fn;}},onInstalled:{addListener(fn){installedListener=fn;}}},
+    alarms:{async create(){},onAlarm:{addListener(fn){alarmListener=fn;}}},
     storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){Object.assign(storage,structuredClone(value));}}},
     tabs:{async query(){return [tab];},async create(options){opened.push(options.url);return {id:2};},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
     windows:{async get(){return {focused};},onFocusChanged:{addListener(fn){focusChanged=fn;}}},
@@ -28,13 +44,13 @@ function fixture() {
     downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async show(id){shown.push(id);},async cancel(){}},
   };
   const boot=()=>vm.runInNewContext(code,{chrome,crypto:webcrypto,setTimeout,Date,console,
-    notesOutput:{validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value)},importScripts:()=>{}});
+    notesOutput,TextEncoder,importScripts:()=>{}});
   boot();
   const call=(message,from={id:'ext'})=>new Promise(resolve=>listener(message,from,resolve));
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,history:()=>storage.captureHistory,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  return {call,status,directFiles,history:()=>storage.captureHistory,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -93,6 +109,32 @@ test('paused job can be cancelled',async()=>{
   await f.call({type:'CANCEL'});assert.equal(f.status().phase,'Cancelling');
   assert.match((await f.job('WAIT_VISIBLE')).error,/Cancelled/);
   await f.job('JOB_FINISHED',{result:{phase:'Cancelled',count:0}});assert.equal(f.status().phase,'Cancelled');
+});
+test('watchdog resolves orphaned captures, but never fails an intentionally paused session',async()=>{
+  const f=fixture();await f.call({type:'START',settings});
+  f.age(16*60*1000);f.alarm();
+  for(let i=0;i<30 && f.status().phase!=='Failed';i++) await new Promise(resolve=>setTimeout(resolve,5));
+  assert.equal(f.status().phase,'Failed');
+  assert.match(f.status().message,/stalled/);
+  const g=fixture();await g.call({type:'START',settings});
+  await g.job('WAIT_VISIBLE',{hidden:true});
+  g.age(60*60*1000);g.alarm();
+  await new Promise(resolve=>setTimeout(resolve,15));
+  assert.equal(g.status().phase,'Paused');
+});
+test('Chrome startup or extension update finalizes active jobs in history',async()=>{
+  for(const signal of ['startup','installed']) {
+    const f=fixture();
+    await f.call({type:'START',settings});
+    await f.save();
+    f[signal]();
+    for(let i=0;i<30 && f.status().phase!=='Failed';i++) await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(f.status().phase,'Failed');
+    for(let i=0;i<30 && !f.history()?.length;i++) await new Promise(resolve=>setTimeout(resolve,5));
+    assert.equal(f.history()[0].phase,'Failed');
+    assert.equal(f.history()[0].count,1);
+    assert.match(f.status().message,/restarted|updated/);
+  }
 });
 test('rapid tab or window switching discards in-flight screenshot and preserves saved numbering',async()=>{
   const f=fixture();await f.call({type:'START',settings});await f.save();
@@ -181,4 +223,53 @@ test('combined output requires PDF in addition to saved PNGs',async()=>{
   assert.equal(f.status().phase,'Completed');
   assert.equal(f.status().pdfSaved,true);
   assert.equal(f.requests.length,2);
+});
+test('Markdown is optional, persisted and required for completed jobs when selected',async()=>{
+  const f=fixture();
+  await f.call({type:'START',settings:{...settings,structured:'markdown'}});
+  await f.save();
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.status().phase,'Failed');
+
+  const g=fixture();
+  await g.call({type:'START',settings:{...settings,structured:'markdown'}});
+  await g.save();
+  const content='## مقدمه — Deep Learning\n\n$\\nabla_\\theta J$\n';
+  assert.equal((await g.job('SAVE_MARKDOWN',{content,hasExternalAssets:false})).ok,true);
+  assert.equal(g.requests.length,2);
+  assert.match(g.requests[1].filename,/notes\.md$/);
+  await g.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(g.status().phase,'Completed');
+  assert.equal(g.status().mdSaved,true);
+  await g.call({type:'EXPORT_MANIFEST'});
+  const manifest=JSON.parse(decodeURIComponent(g.requests.at(-1).url.split(',')[1]));
+  assert.equal(manifest.schemaVersion,3);
+  assert.equal(manifest.markdown.filename,'notes.md');
+  assert.equal(manifest.markdown.hasExternalAssets,false);
+  assert.ok(!JSON.stringify(manifest).includes('Deep Learning'));
+});
+
+test('chosen-folder destination saves Markdown and PDF with completion metadata',async()=>{
+  const f=fixture();
+  const destinationId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const result=await f.call({type:'START',settings:{...settings,format:'both',structured:'markdown',destinationId}});
+  assert.equal(result.ok,true,result.error);
+  await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png',height:500});
+  await f.job('SAVE_MARKDOWN',{content:'## فارسی و Speech AI\n',hasExternalAssets:false});
+  await f.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:1});
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.status().phase,'Completed');
+  assert.deepEqual([...f.directFiles.keys()],['1.png','notes.md','notes.pdf']);
+  assert.equal(f.status().files[0].filename,'1.png');
+  assert.equal(f.status().markdown.filename,'notes.md');
+  assert.equal(f.status().pdf.filename,'notes.pdf');
+  assert.equal(f.requests.length,0);
+});
+
+test('failed direct Markdown write cannot be mistaken for completed export',async()=>{
+  const f=fixture();await f.call({type:'START',settings:{...settings,structured:'markdown',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
+  await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png',height:300});
+  await f.job('SAVE_MARKDOWN',{content:'## Safe',hasExternalAssets:false});
+  assert.match((await f.job('SAVE_MARKDOWN',{content:'## Duplicate',hasExternalAssets:false})).error,/no longer available/);
+  assert.equal(f.status().mdSaved,true);
 });

@@ -24,7 +24,8 @@ async function refresh() {
   $('phase').textContent = state?.phase || 'Idle';
   $('message').textContent = state?.message || 'Open a ChatGPT conversation to begin.';
   const outputFormat=state?.settings?.format||'png';
-  $('saved').textContent = state?.count ? `${state.count} page(s) captured${outputFormat==='pdf'?'':` · ${state.files?.length||0} PNG(s) saved`}${state.pdfSaved?' · PDF saved':''}${state.mdSaved?' · Markdown saved':''}` : '';
+  const volumeCount=state?.pdfParts?.length||0;
+  $('saved').textContent = state?.count ? `${state.count} page(s) captured${outputFormat==='pdf'?'':` · ${state.files?.length||0} PNG(s) saved`}${volumeCount?` · ${volumeCount} PDF volume(s)${state.pdfSaved?' saved':' saved so far'}`:state.pdfSaved?' · PDF saved':''}${state.mdSaved?' · Markdown saved':''}` : '';
   const active=['Preparing','Capturing','Saving','Paused','Cancelling'].includes(state?.phase);
   $('startBtn').disabled = active;
   $('exportBtn').disabled = active || !state?.jobId;

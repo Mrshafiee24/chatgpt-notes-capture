@@ -2,40 +2,66 @@
 (() => {
   const $=id=>document.getElementById(id);
   let downloadUrl=null;
+  let htmlUrl=null;
+  const volumeUrls=[];
   const update=(state,detail)=>{$('builderState').textContent=state;$('builderMessage').textContent=detail;};
   const clearDownload=()=>{
     $('downloadPdf').hidden=true;
     $('downloadPdf').removeAttribute('href');
     if(downloadUrl) URL.revokeObjectURL(downloadUrl);
     downloadUrl=null;
+    $('downloadHtml').hidden=true;
+    $('downloadHtml').removeAttribute('href');
+    if(htmlUrl) URL.revokeObjectURL(htmlUrl);
+    htmlUrl=null;
+    for(const url of volumeUrls) URL.revokeObjectURL(url);
+    volumeUrls.length=0;
+    $('volumeList').replaceChildren();
+    $('volumeDownloads').hidden=true;
   };
   $('pngFiles').addEventListener('change',clearDownload);
   $('layout').addEventListener('change',clearDownload);
-  $('buildPdf').addEventListener('click',async()=>{
-    clearDownload();
+  function chosenFiles() {
     const files=[...$('pngFiles').files];
     const numbered=files.map(file=>({file,match:/^([1-9]\d*)\.png$/i.exec(file.name)}));
-    if(!files.length || numbered.some(entry=>!entry.match)) {
-      update('Select numbered PNGs','Choose one or more files named 1.png, 2.png, and so on.');
-      return;
-    }
+    if(!files.length || numbered.some(entry=>!entry.match)) throw new Error('Select one or more files named 1.png, 2.png, and so on.');
     numbered.sort((a,b)=>Number(a.match[1])-Number(b.match[1]));
-    if(numbered.some((entry,i)=>i && Number(entry.match[1])===Number(numbered[i-1].match[1]))) {
-      update('Duplicate page numbers','Choose PNGs from one output session only.');
-      return;
-    }
-    if(numbered.some((entry,i)=>Number(entry.match[1])!==i+1)) {
-      update('Missing page numbers','The selected PNG files must be a complete sequence starting at 1.png. Choose every page from the session.');
-      return;
-    }
+    if(numbered.some((entry,i)=>i && Number(entry.match[1])===Number(numbered[i-1].match[1]))) throw new Error('Duplicate page numbers. Choose PNGs from one output session.');
+    if(numbered.some((entry,i)=>Number(entry.match[1])!==i+1)) throw new Error('Missing page numbers. Choose the complete sequence starting at 1.png.');
+    return numbered.map(item=>item.file);
+  }
+  $('buildHtml').addEventListener('click',async()=>{
+    clearDownload();
+    $('buildHtml').disabled=true;
+    try {
+      const files=chosenFiles();
+      $('builderProgress').max=files.length;
+      $('builderProgress').value=0;
+      const blob=await notesOfflineHtml.create(files,async done=>{
+        $('builderProgress').value=done;
+        update('Building offline HTML',`Embedding page ${done}/${files.length}`);
+      });
+      htmlUrl=URL.createObjectURL(blob);
+      $('downloadHtml').href=htmlUrl;
+      $('downloadHtml').hidden=false;
+      update('Offline HTML ready',`${files.length} pages embedded in ${(blob.size/1048576).toFixed(2)} MiB. Save notes.html for fully offline visual reading.`);
+    } catch(error) {update('HTML conversion failed',String(error?.message||error));}
+    finally {$('buildHtml').disabled=false;}
+  });
+  $('buildPdf').addEventListener('click',async()=>{
+    clearDownload();
+    let files;
+    try {files=chosenFiles();} catch(error) {update('Invalid selection',error.message);return;}
     $('buildPdf').disabled=true;
-    $('builderProgress').max=numbered.length;
+    $('builderProgress').max=files.length;
     $('builderProgress').value=0;
     try {
-      const writer=new notesPdf.Writer({layout:$('layout').value});
-      for(let index=0;index<numbered.length;index++) {
-        const {file}=numbered[index];
-        update('Building PDF',`Page ${index+1}/${numbered.length}: ${file.name}`);
+      let writer=new notesPdf.Writer({layout:$('layout').value});
+      const volumes=[];
+      let firstPage=1;
+      for(let index=0;index<files.length;index++) {
+        const file=files[index];
+        update('Building PDF',`Page ${index+1}/${files.length}: ${file.name}`);
         const bitmap=await createImageBitmap(file);
         let canvas;
         try {
@@ -46,18 +72,38 @@
           if(!context) throw new Error('Cannot create canvas context');
           context.fillStyle='#ffffff';context.fillRect(0,0,canvas.width,canvas.height);
           context.drawImage(bitmap,0,0);
-          await writer.addCanvas(canvas);
+          try {await writer.addCanvas(canvas);}
+          catch(error) {
+            if(!(error instanceof notesPdf.PdfVolumeFullError)) throw error;
+            volumes.push({blob:new Blob([writer.toBytes()],{type:'application/pdf'}),firstPage,lastPage:index});
+            firstPage=index+1;
+            writer=new notesPdf.Writer({layout:$('layout').value});
+            await writer.addCanvas(canvas);
+          }
         } finally {
           bitmap.close();
           if(canvas) canvas.width=canvas.height=0;
         }
         $('builderProgress').value=index+1;
       }
-      const blob=new Blob([writer.toBytes()],{type:'application/pdf'});
-      downloadUrl=URL.createObjectURL(blob);
-      $('downloadPdf').href=downloadUrl;
-      $('downloadPdf').hidden=false;
-      update('PDF ready',`${numbered.length} page(s), ${(blob.size/1024/1024).toFixed(2)} MiB. Select Save notes.pdf.`);
+      volumes.push({blob:new Blob([writer.toBytes()],{type:'application/pdf'}),firstPage,lastPage:files.length});
+      if(volumes.length===1) {
+        downloadUrl=URL.createObjectURL(volumes[0].blob);
+        $('downloadPdf').href=downloadUrl;
+        $('downloadPdf').hidden=false;
+        update('PDF ready',`${files.length} page(s), ${(volumes[0].blob.size/1048576).toFixed(2)} MiB. Select Save notes.pdf.`);
+      } else {
+        const total=volumes.reduce((sum,volume)=>sum+volume.blob.size,0);
+        $('volumeDownloads').hidden=false;
+        volumes.forEach(({blob,firstPage,lastPage},index)=>{
+          const name=`notes_part_${String(index+1).padStart(3,'0')}.pdf`;
+          const link=document.createElement('a');
+          link.href=URL.createObjectURL(blob);volumeUrls.push(link.href);
+          link.download=name;link.textContent=`Save ${name} — pages ${firstPage}–${lastPage}`;
+          const item=document.createElement('li');item.append(link);$('volumeList').append(item);
+        });
+        update('PDF volumes ready',`${files.length} pages in ${volumes.length} PDFs (${(total/1048576).toFixed(2)} MiB). Save every volume.`);
+      }
     } catch(error) {
       update('Conversion failed',String(error?.message||error));
     } finally { $('buildPdf').disabled=false; }

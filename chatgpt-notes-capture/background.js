@@ -34,7 +34,7 @@ async function rememberSession(state) {
     const history=Array.isArray(stored[HISTORY_KEY])?stored[HISTORY_KEY]:[];
     const record={jobId:state.jobId,session:state.session,phase:state.phase,count:state.count||0,
       format:state.settings?.format||"png",destinationId:state.destinationId||null,
-      downloadId:state.pdf?.downloadId??state.files?.at(-1)?.downloadId??null,
+      downloadId:state.pdf?.downloadId??state.pdfParts?.at(-1)?.downloadId??state.files?.at(-1)?.downloadId??null,
       finishedAt:state.updatedAt||new Date().toISOString()};
     await chrome.storage.local.set({[HISTORY_KEY]:[record,...history.filter(item=>item.jobId!==state.jobId)].slice(0,8)});
   });
@@ -114,7 +114,18 @@ function validSettings(s) {
 function pageDetails(message,number) {
   return {number,width:Number.isInteger(message.width)?message.width:null,height:Number.isInteger(message.height)?message.height:null,reply:Number.isInteger(message.reply)?message.reply:null,page:Number.isInteger(message.page)?message.page:null,forcedSplit:message.forcedSplit===true};
 }
-async function waitForDownload(id, jobId, timeoutMs = 120000) {
+function expectedByteCount(dataUrl) {
+  if(typeof dataUrl!=="string") throw new Error("Invalid output data URL");
+  if(dataUrl.startsWith('data:text/markdown;charset=utf-8,') || dataUrl.startsWith('data:application/json;charset=utf-8,')) {
+    return new TextEncoder().encode(decodeURIComponent(dataUrl.slice(dataUrl.indexOf(',')+1))).length;
+  }
+  const comma=dataUrl.indexOf(',');
+  if(comma<0 || !/;base64$/.test(dataUrl.slice(0,comma))) throw new Error('Unsupported output encoding');
+  const encoded=dataUrl.slice(comma+1);
+  if(!encoded.length || encoded.length%4!==0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new Error('Malformed output base64');
+  return encoded.length/4*3-(encoded.endsWith('==')?2:encoded.endsWith('=')?1:0);
+}
+async function waitForDownload(id, jobId, timeoutMs = 120000, expectedBytes = null) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const state = await readStatus();
@@ -126,6 +137,7 @@ async function waitForDownload(id, jobId, timeoutMs = 120000) {
     if (!item) throw new Error(`Download ${id} is missing`);
     if (item.state === "complete") {
       if (item.exists === false || item.fileSize === 0) throw new Error(`Download ${id} is missing or empty`);
+      if(expectedBytes!==null && item.fileSize!==expectedBytes) throw new Error(`Download ${id} byte count mismatch: expected ${expectedBytes}, got ${item.fileSize??'unknown'}`);
       return item;
     }
     if (item.state === "interrupted") throw new Error(`Download ${id} interrupted: ${item.error || "unknown reason"}`);
@@ -148,7 +160,7 @@ async function start(settings) {
   const jobId = crypto.randomUUID();
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
-    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",structured:settings.structured||"none",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfSaved:false, mdSaved:false, completedReplies:0, message:"Starting capture"});
+    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,rangeStart:settings.scope==='range'?settings.rangeStart:null,rangeEnd:settings.scope==='range'?settings.rangeEnd:null,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,pdfLayout:settings.pdfLayout||"screen",structured:settings.structured||"none",reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfParts:[], pdfSaved:false, mdSaved:false, completedReplies:0, message:"Starting capture"});
   });
   try {
     if(destination) await notesOutput.sessionDirectory(destination.id,settings.session,true);
@@ -196,7 +208,7 @@ async function handle(message, sender) {
         await chrome.tabs.create({url:chrome.runtime.getURL(`folder.html?session=${encodeURIComponent(state.session)}&destinationId=${encodeURIComponent(state.destinationId)}`)});
         return {ok:true};
       }
-      const last=state.pdf || state.files?.at(-1) || state.markdown;
+      const last=state.pdfParts?.at(-1) || state.pdf || state.files?.at(-1) || state.markdown;
       if(!Number.isInteger(last?.downloadId)) throw new Error("No completed Chrome download is available yet.");
       await chrome.downloads.show(last.downloadId);return {ok:true};
     }
@@ -205,7 +217,7 @@ async function handle(message, sender) {
       const state=await readStatus();
       if (!state.jobId || ACTIVE.has(state.phase)) throw new Error("Finish or cancel the current capture before exporting its manifest");
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(state.session || "")) throw new Error("No valid capture session available");
-      const manifest={schemaVersion:3,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},pageCount:state.count,imageCount:(state.files||[]).length,files:(state.files||[]).map(({downloadId,...file})=>file),pages:state.pages||[],pdf:state.pdf?{filename:state.pdf.filename,bytes:state.pdf.bytes}:null,markdown:state.markdown?{filename:state.markdown.filename,bytes:state.markdown.bytes,hasExternalAssets:state.markdown.hasExternalAssets}:null};
+      const manifest={schemaVersion:4,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},pageCount:state.count,imageCount:(state.files||[]).length,files:(state.files||[]).map(({downloadId,...file})=>file),pages:state.pages||[],pdf:state.pdf?{filename:state.pdf.filename,bytes:state.pdf.bytes}:null,pdfParts:(state.pdfParts||[]).map(({downloadId,...part})=>part),markdown:state.markdown?{filename:state.markdown.filename,bytes:state.markdown.bytes,hasExternalAssets:state.markdown.hasExternalAssets}:null};
       // Intentionally exclude conversation URLs, text, tab/document IDs and local absolute paths.
       const dataUrl="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(manifest,null,2));
       if(state.destinationId) {
@@ -271,7 +283,7 @@ async function handle(message, sender) {
         } else {
           downloadId = await chrome.downloads.download({url:message.dataUrl,filename:expected,conflictAction:"uniquify",saveAs:false});
           await updateJob(state.jobId,s=>({...s,downloadId}));
-          item=await waitForDownload(downloadId,state.jobId);
+          item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(message.dataUrl));
         }
         await updateJob(state.jobId,s=>{const page=pageDetails({...message,width:s.settings.width},s.nextNumber);return {...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,downloadId:null,pages:[...(s.pages||[]),page],files:[...(s.files||[]),{...page,filename:item.filename?.split(/[\\/]/).at(-1)||`${s.nextNumber}.png`,downloadId:downloadId??null,bytes:item.fileSize??null}],message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`};});
         return {ok:true,downloadId};
@@ -294,7 +306,7 @@ async function handle(message, sender) {
       if(!["pdf","both"].includes(state.settings?.format)) throw new Error("PDF output is disabled for this session");
       if(typeof message.dataUrl!=="string" || !message.dataUrl.startsWith("data:application/pdf;base64,JVBERi0") || !Number.isInteger(message.pageCount) || message.pageCount!==state.count || state.count<1) throw new Error("Invalid PDF or page count mismatch");
       await updateJob(state.jobId,s=>{
-        if(s.phase==="Cancelling" || s.downloadPending || s.pdfPending || s.pdfSaved || s.count!==message.pageCount) throw new Error("PDF save is no longer available");
+        if(s.phase==="Cancelling" || s.downloadPending || s.pdfPending || s.pdfSaved || s.pdfParts?.length || s.count!==message.pageCount) throw new Error("PDF save is no longer available");
         return {...s,phase:"Saving",pdfPending:true,message:"Saving notes.pdf"};
       });
       let downloadId;
@@ -306,9 +318,43 @@ async function handle(message, sender) {
         } else {
           downloadId=await chrome.downloads.download({url:message.dataUrl,filename:`ChatGPT_Notes/${state.session}/notes.pdf`,conflictAction:"uniquify",saveAs:false});
           await updateJob(state.jobId,s=>({...s,downloadId}));
-          item=await waitForDownload(downloadId,state.jobId);
+          item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(message.dataUrl));
         }
         await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null,pdfSaved:true,pdf:{filename:"notes.pdf",downloadId:downloadId??null,bytes:item.fileSize??null},message:"Saved notes.pdf"}));
+        return {ok:true,downloadId};
+      } catch(error) {
+        if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
+        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null})).catch(()=>{});
+        throw error;
+      }
+    }
+    case "SAVE_PDF_PART": {
+      if(!["pdf","both"].includes(state.settings?.format)) throw new Error("PDF output is disabled for this session");
+      const {part,firstPage,lastPage,final}=message;
+      if(typeof message.dataUrl!=="string" || !message.dataUrl.startsWith("data:application/pdf;base64,JVBERi0") || !Number.isInteger(part) || part<1 || part>999 || !Number.isInteger(firstPage) || !Number.isInteger(lastPage) || typeof final!=="boolean") throw new Error("Invalid PDF volume metadata");
+      const previous=state.pdfParts||[];
+      const expectedFirst=previous.length?previous.at(-1).lastPage+1:1;
+      if(part!==previous.length+1 || firstPage!==expectedFirst || lastPage<firstPage || lastPage>state.count || (final && lastPage!==state.count)) throw new Error("PDF volume order or page count mismatch");
+      const name=`notes_part_${String(part).padStart(3,"0")}.pdf`;
+      await updateJob(state.jobId,s=>{
+        const parts=s.pdfParts||[];
+        if(s.phase==="Cancelling" || s.downloadPending || s.pdfPending || s.pdfSaved || s.pdf || parts.length!==part-1 || (parts.at(-1)?.lastPage||0)+1!==firstPage || lastPage>s.count || (final && lastPage!==s.count)) throw new Error("PDF volume save is no longer available");
+        return {...s,phase:"Saving",pdfPending:true,message:`Saving ${name} (pages ${firstPage}–${lastPage})`};
+      });
+      let downloadId;
+      try {
+        let item;
+        if(state.destinationId) {
+          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          item=await notesOutput.writeFile(dir,name,message.dataUrl,async()=>{await getJob(message,sender);});
+        } else {
+          downloadId=await chrome.downloads.download({url:message.dataUrl,filename:`ChatGPT_Notes/${state.session}/${name}`,conflictAction:"uniquify",saveAs:false});
+          await updateJob(state.jobId,s=>({...s,downloadId}));
+          item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(message.dataUrl));
+        }
+        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null,pdfSaved:final,
+          pdfParts:[...(s.pdfParts||[]),{part,firstPage,lastPage,filename:name,downloadId:downloadId??null,bytes:item.fileSize??null}],
+          message:final?`Saved ${part} PDF volume(s), ${lastPage} pages`:`Saved ${name}; continuing capture` }));
         return {ok:true,downloadId};
       } catch(error) {
         if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
@@ -334,7 +380,7 @@ async function handle(message, sender) {
         } else {
           downloadId=await chrome.downloads.download({url,filename:`ChatGPT_Notes/${state.session}/notes.md`,conflictAction:"uniquify",saveAs:false});
           await updateJob(state.jobId,s=>({...s,downloadId}));
-          item=await waitForDownload(downloadId,state.jobId);
+          item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(url));
         }
         await updateJob(state.jobId,s=>({...s,mdPending:false,downloadId:null,mdSaved:true,markdown:{filename:"notes.md",downloadId:downloadId??null,bytes:item.fileSize??null,hasExternalAssets:message.hasExternalAssets},message:"Saved notes.md"}));
         return {ok:true,downloadId};
@@ -357,7 +403,9 @@ async function handle(message, sender) {
       const {phase,count,message:detail} = message.result || {};
       if (!["Completed","Failed","Cancelled"].includes(phase)) throw new Error("Invalid terminal phase");
       const finished=await updateJob(state.jobId,s=>{
-        const incomplete=s.downloadPending || s.pdfPending || s.mdPending || count!==s.count || s.count<1 || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.settings?.structured==="markdown" && !s.mdSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
+        const pdfParts=s.pdfParts||[];
+        const covered=pdfParts.length?pdfParts[0].firstPage===1 && pdfParts.every((part,index)=>part.part===index+1 && part.firstPage===(index?pdfParts[index-1].lastPage+1:1) && part.lastPage>=part.firstPage) && pdfParts.at(-1).lastPage===s.count:true;
+        const incomplete=s.downloadPending || s.pdfPending || s.mdPending || count!==s.count || s.count<1 || !covered || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.settings?.structured==="markdown" && !s.mdSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
         const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && incomplete ? "Failed" : phase;
         return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Output count or PDF completion mismatch" : String(detail || finalPhase)};
       });

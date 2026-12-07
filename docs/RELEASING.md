@@ -22,11 +22,12 @@ python .\chatgpt-notes-capture\tests\structured_fixture.py
 python .\chatgpt-notes-capture\tests\pdf_visual_fixture.py
 python .\chatgpt-notes-capture\tests\e2e_capture_fixture.py
 python .\chatgpt-notes-capture\tests\pdf_benchmark.py
+python .\chatgpt-notes-capture\tests\capture_benchmark.py
 python .\scripts\package_release.py --development
 python .\scripts\package_release.py --development --check
 ```
 
-The E2E fixture runs the shipping capture code against a synthetic Persian ChatGPT-like page, takes real Chrome screenshots through Playwright and simulates privileged extension APIs. It does not test the actual logged-in account, real Chrome downloads completion or File System Access permission grants. PDFium visual checks are independent of the project's PDF encoder but use Chrome's embedded PDF viewer, not a second application. The benchmark measures encoding and sampled Chrome process RSS, not end-to-end screenshot/download time. Note unverified behavior in release notes.
+The E2E fixture runs shipping capture code against a synthetic Persian ChatGPT-like page, takes real Chrome screenshots through Playwright and simulates privileged extension APIs. It does not test the logged-in account, actual Chrome Downloads completion or File System Access permission grants. The PDFium visual test is independent of the custom encoder, but uses Chrome's embedded renderer, not a second application. The PDF encoding benchmark excludes capture and writing; the separate Capture benchmark performs real Chrome screenshot capture, PDF/PNG processing and Python disk writing while still mocking privileged extension APIs. Report both scopes correctly.
 
 ## Package
 

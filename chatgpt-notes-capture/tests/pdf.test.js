@@ -76,3 +76,16 @@ test('compression streams long pages in bounded image strips',async()=>{
   const decoded=inflateSync(Buffer.from(bytes.subarray(start,start+Number(match[1]))));
   assert.equal(decoded.length,130*(1+2*3));
 });
+test('full PDF volume throws a recoverable boundary error without discarding existing pages',async()=>{
+  const first=new Writer();
+  await first.addCanvas(canvas(64,64,[12,25,48]));
+  const singleBytes=first.compressedBytes;
+  const writer=new Writer({maxCompressedBytes:singleBytes+1});
+  await writer.addCanvas(canvas(64,64,[12,25,48]));
+  await assert.rejects(writer.addCanvas(canvas(64,64,[12,25,48])),error=>error.name==='PdfVolumeFullError');
+  assert.equal(writer.pages.length,1);
+  assert.match(Buffer.from(writer.toBytes()).toString('latin1'),/\/Count 1/);
+  const second=new Writer({maxCompressedBytes:singleBytes+1});
+  await second.addCanvas(canvas(64,64,[12,25,48]));
+  assert.match(Buffer.from(second.toBytes()).toString('latin1'),/\/Count 1/);
+});

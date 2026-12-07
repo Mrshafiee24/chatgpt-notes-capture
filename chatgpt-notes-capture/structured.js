@@ -109,6 +109,10 @@ globalThis.notesStructured = (() => {
       // and cannot be reconstructed as Markdown from textContent alone.
       for(const element of [root,...root.querySelectorAll('*')]) {
         if(element.closest('[hidden],[aria-hidden="true"]') || getComputedStyle(element).display==='none') continue;
+        const style=getComputedStyle(element);
+        if(style.backgroundImage && style.backgroundImage!=='none') {
+          throw new Error('CSS background images or charts cannot be exported faithfully as Markdown. Use PNG/PDF or the offline visual HTML export.');
+        }
         for(const pseudo of ['before','after']) {
           const value=getComputedStyle(element,`::${pseudo}`).content;
           if(value && value!=='none' && value!=='normal' && value!=='""' && value!=="''" && value!=='" "') {

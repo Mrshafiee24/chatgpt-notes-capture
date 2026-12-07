@@ -5,7 +5,7 @@
 globalThis.notesOutput = (() => {
   const validSession = name => typeof name === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(name);
   const validFolderId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
-  const validName = name => /^(?:[1-9][0-9]*\.png|notes\.(?:pdf|md)|capture_manifest(?:_[1-9][0-9]*)?\.json)$/.test(name);
+  const validName = name => /^(?:[1-9][0-9]*\.png|notes\.(?:pdf|md)|notes_part_[0-9]{3}\.pdf|capture_manifest(?:_[1-9][0-9]*)?\.json)$/.test(name);
   function database() {
     return new Promise((resolve,reject)=>{
       const request=indexedDB.open('notesCaptureOutput',1);

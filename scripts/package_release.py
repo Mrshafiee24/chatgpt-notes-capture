@@ -23,6 +23,7 @@ RUNTIME_FILES = (
     "output.js",
     "converter.html",
     "converter.js",
+    "offline-html.js",
     "pdf.js",
     "popup.html",
     "popup.js",

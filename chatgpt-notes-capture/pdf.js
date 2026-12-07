@@ -18,10 +18,19 @@ globalThis.notesPdf = (() => {
     return Math.min(2,Math.max(1,screenScale),Math.sqrt(MAX_PAGE_PIXELS/(cssWidth*cssHeight)));
   }
 
+  class PdfVolumeFullError extends Error {
+    constructor() {
+      super('PDF volume is full; save completed pages before continuing.');
+      this.name='PdfVolumeFullError';
+    }
+  }
+
   class Writer {
-    constructor({layout='screen'}={}) {
+    constructor({layout='screen',maxCompressedBytes=MAX_COMPRESSED_BYTES}={}) {
       if(!['screen','a4'].includes(layout)) throw new Error('Unsupported PDF layout');
+      if(!Number.isInteger(maxCompressedBytes) || maxCompressedBytes<1 || maxCompressedBytes>MAX_COMPRESSED_BYTES) throw new Error('Invalid PDF volume size limit');
       this.layout=layout;
+      this.maxCompressedBytes=maxCompressedBytes;
       this.pages = [];
       this.compressedBytes = 0;
     }
@@ -65,8 +74,9 @@ globalThis.notesPdf = (() => {
         await compressedResult.catch(()=>{});
         throw error;
       }
-      if (this.compressedBytes + compressed.length > MAX_COMPRESSED_BYTES) {
-        throw new Error('PDF exceeds the 32 MiB compressed-image limit. In PNG + PDF mode the saved numbered PNGs remain available; select fewer replies or rebuild a smaller PDF from those pages. PDF-only capture has no durable page backup.');
+      if (this.compressedBytes + compressed.length > this.maxCompressedBytes) {
+        if(this.pages.length) throw new PdfVolumeFullError();
+        throw new Error('A single PDF page exceeds the volume safety limit. Reduce page width/height or use PNG + PDF to retain its image.');
       }
       this.compressedBytes += compressed.length;
       this.pages.push({width,height,cssWidth,cssHeight,compressed});
@@ -132,5 +142,5 @@ globalThis.notesPdf = (() => {
     }
   }
 
-  return {Writer,pagePixelScale};
+  return {Writer,PdfVolumeFullError,pagePixelScale,MAX_COMPRESSED_BYTES};
 })();

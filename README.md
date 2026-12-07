@@ -1,6 +1,6 @@
 # ChatGPT Notes Capture
 
-A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images, one PDF, or both. Designed for long technical answers containing Persian and English text, equations, tables, and code.
+A local-first Chrome extension for capturing rendered ChatGPT academic notes as sequential PNG images, lossless PDF (with automatic volume rollover for long sessions), or both. Designed for long technical answers containing Persian and English text, equations, tables, and code.
 
 **Release status:** 1.6.3 is the last published baseline. The local development build adds lossless PDF and print-ready A4 output, a compact popup, rendering fixes, PDF recovery, optional guarded academic Markdown and improved long-session reliability. End-to-end tests now use actual Chrome viewport screenshots of a synthetic ChatGPT-like academic reply; logged-in live ChatGPT acceptance remains mandatory before the next release.
 
@@ -14,9 +14,9 @@ A local-first Chrome extension for capturing rendered ChatGPT academic notes as 
 6. Under **Files and tools**, optionally select Choose save folder, grant write permission in the extension's folder page, and return to the conversation. Otherwise use Chrome downloads.
 7. Optionally enable Review measured pages first. Select pages in the review dialog and confirm. Capture pauses when the original tab is not visible or focused and resumes when you return, provided the document and viewport remain unchanged.
 
-Requires Chrome 106 or newer for the capture and PDF compression APIs. Folder selection also depends on File System Access API availability and permission. Each run creates a session subfolder in the chosen directory or `ChatGPT_Notes/<label>_<timestamp>_<random-id>/` under Chrome downloads. Selected PNGs are numbered from `1.png` without gaps; PDF mode creates `notes.pdf` in page order. Export capture manifest is optional. PDF pages preserve the captured appearance as losslessly compressed images; the PDF text is not searchable or selectable.
+Requires Chrome 106 or newer for the capture and PDF compression APIs. Folder selection also depends on File System Access API availability and permission. Each run creates a session subfolder in the chosen directory or `ChatGPT_Notes/<label>_<timestamp>_<random-id>/` under Chrome downloads. Selected PNGs are numbered from `1.png` without gaps; a normal PDF run creates `notes.pdf`. When compressed image data reaches 32 MiB, Capture saves completed pages in ordered `notes_part_001.pdf`, `notes_part_002.pdf`, etc. Each volume includes an explicit page range in the export manifest. A multi-volume export is successful only when every expected volume is saved. PDF pages preserve the rendered appearance as losslessly compressed images; PDF text is not searchable or selectable.
 
-PDF export automatically retains extra screenshot pixels on high-density screens (up to 2x CSS resolution and 12 megapixels per page); PDF page dimensions and existing PNG dimensions stay the same. Screen layout retains the measured page proportions; A4 creates 210 × 297 mm pages with 12.7 mm margins. Standard 1x screenshots cannot gain extra detail through upscaling. Higher PDF resolution can increase file size and browser memory usage. If PDF creation fails after PNG images were saved, select **Files and tools → Rebuild PDF from saved PNGs** and select `1.png`, `2.png`, etc. **Files and tools** also shows up to eight recent local sessions. For long captures, select **PNG + PDF** to keep incremental recoverable page images even when PDF compression fails.
+PDF export automatically retains extra screenshot pixels on high-density screens (up to 2x CSS resolution and 12 megapixels per page); PDF page dimensions and existing PNG dimensions stay the same. Screen layout retains measured page proportions; A4 creates 210 × 297 mm pages with 12.7 mm margins. Standard 1x screenshots cannot gain detail through upscaling. If a PDF fails after PNG images were saved, choose **Files and tools → Rebuild PDF / offline HTML from PNGs** and select `1.png`, `2.png`, etc. The recovery tool now splits large PDFs into safe, ordered volumes. It also creates a fully offline, static HTML visual archive containing the actual PNG pixels with no scripts or external requests. This HTML is an image-based viewer, not a searchable semantic document. **Files and tools** also lists up to eight recent sessions. For long captures, choose **PNG + PDF** to retain recoverable page images.
 
 ## Architecture
 
@@ -31,7 +31,7 @@ PDF export automatically retains extra screenshot pixels on high-density screens
 | `conversation.js` | Discover loaded replies, select scope, and check content stability |
 | `structured.js` | Optional guarded Markdown serialization for academic replies |
 | `output.js`, `folder.html`, `folder.js` | Local directory permission and direct file writing |
-| `converter.html`, `converter.js` | Local PDF recovery from selected numbered PNGs |
+| `converter.html`, `converter.js`, `offline-html.js` | Local PDF and safe offline visual-HTML recovery from numbered PNGs |
 | `pdf.js` | In-browser lossless PDF assembly from captured page canvases |
 | `tests/*.test.js` | Planner and mocked Chrome lifecycle tests |
 | `tests/render_fixture.py` | Synthetic Chrome rendering regression fixture |
@@ -40,6 +40,7 @@ PDF export automatically retains extra screenshot pixels on high-density screens
 | `tests/e2e_capture_fixture.py` | Actual Chrome screenshot E2E on synthetic ChatGPT-like Persian academic HTML |
 | `tests/pdf_visual_fixture.py` | Independent PDFium Screen/A4 rasterization and pixel comparison |
 | `tests/pdf_benchmark.py` | Reproducible 5/20/50-page Chrome PDF encoding and memory measurements |
+| `tests/capture_benchmark.py` | 5/20/50-page actual Chrome screenshots, PNG/PDF assembly and disk-write benchmark |
 | `tests/structured_fixture.py` | Safe Markdown export with RTL, annotated TeX and unsupported-content rejection |
 
 All paths in the table are relative to `chatgpt-notes-capture/`. That directory is the canonical source; extracted release copies are not development sources.
@@ -61,7 +62,7 @@ Optional local conversation test (same prerequisites): `python chatgpt-notes-cap
 
 Optional PDF encoding test (same prerequisites): `python chatgpt-notes-capture/tests/pdf_fixture.py`.
 
-Optional complete browser tests: `python chatgpt-notes-capture/tests/e2e_capture_fixture.py`, `python chatgpt-notes-capture/tests/pdf_visual_fixture.py`, `python chatgpt-notes-capture/tests/structured_fixture.py`. The benchmark additionally requires `psutil`: `python chatgpt-notes-capture/tests/pdf_benchmark.py`.
+Optional complete browser tests: `python chatgpt-notes-capture/tests/e2e_capture_fixture.py`, `python chatgpt-notes-capture/tests/pdf_visual_fixture.py`, `python chatgpt-notes-capture/tests/structured_fixture.py`. The benchmarks additionally require `psutil`: `python chatgpt-notes-capture/tests/pdf_benchmark.py` and `python chatgpt-notes-capture/tests/capture_benchmark.py`.
 
 ## Limitations
 
@@ -69,8 +70,8 @@ Optional complete browser tests: `python chatgpt-notes-capture/tests/e2e_capture
 - The capture overlay preserves computed text direction, typography and theme colors and copies canvas pixels. Sample live Persian academic PNGs and synthetic Chrome checks succeeded; complex widgets and arbitrary ChatGPT layouts are not exhaustively verified. Wide content or failed images cause an explicit error rather than intentional clipping.
 - Chrome's visible-tab capture requires the target tab to remain active. The requested width cannot exceed the viewport width.
 - The planner protects paragraph, equation, table, code, figure and list-item boundaries, and tries to keep headings with following content. Oversized protected groups may still require an explicit forced split. Replies above 250,000 CSS pixels fail explicitly. Screenshots are assembled incrementally using one cached viewport tile and one output canvas rather than retaining all viewport images.
-- Downloads are counted only after Chrome reports completion; direct writes are counted after close and file-size verification. Folder permissions may need renewal; Chrome downloads remains the fallback. PDF output is limited to 32 MiB of compressed page streams per run. Lossless PDF compression reads one 64-row strip at a time; final encoding still requires extra browser memory. PDF-only runs produce no recoverable PNGs if interrupted; use PNG + PDF for robust long-session recovery. A one-minute MV3 watchdog detects stale work after 15 minutes without status changes, but deliberately paused work is not timed out. The user reported successful earlier PNG acceptance, but live acceptance for these new changes remains pending.
-- Optional Markdown preserves supported academic semantics but does not have the same appearance guarantees as PNG/PDF. Some embedded images are links to external resources and require connectivity to display. Unsupported formulas, complex tables or visual elements cause an error instead of silently omitting content. Searchable PDF and standalone HTML are not enabled because current evaluation cannot guarantee faithful RTL text, formula order, browser-style isolation and image layout.
+- Downloads are counted only after Chrome reports completion **and its byte count matches the sent data**; direct writes are checked after close and size verification. Folder permission may need renewal; Chrome downloads remains available as a separately selected destination. PDF compression reads one 64-row strip at a time and automatically saves completed PDF volumes of at most 32 MiB compressed page streams each; creating a final volume still temporarily requires significantly more browser memory than 32 MiB. A single over-limit page still requires smaller capture dimensions. PDF-only runs retain completed PDF volumes but have no PNG backup for pages not yet saved; select PNG + PDF for resilient long-session recovery. A one-minute MV3 watchdog detects stale work after 15 minutes without status updates, excluding deliberately paused work. Live acceptance for these changes remains pending.
+- Optional Markdown preserves supported academic semantics without the same appearance guarantees as PNG/PDF; some images may be externally linked. Unsupported equations, background images, tables or visual shapes trigger explicit errors instead of silent omission. **Standalone visual HTML** is available from saved PNGs and remains fully offline but image-only. Semantic DOM-based HTML and searchable PDF are not enabled: correct Persian logical reading order, font shaping, formula selection/copy and precise visual alignment have not been independently demonstrated.
 
 ## Privacy
 

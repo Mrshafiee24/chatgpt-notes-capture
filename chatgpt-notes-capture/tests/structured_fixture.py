@@ -48,9 +48,13 @@ with sync_playwright() as pw:
           try{notesStructured.serialize([source]);errors.generated='unexpected success';}
           catch(error){errors.generated=error.message;}
           sheet.remove();
+          source.style.backgroundImage='linear-gradient(red, blue)';
+          try{notesStructured.serialize([source]);errors.background='unexpected success';}
+          catch(error){errors.background=error.message;}
+          source.style.backgroundImage='none';
           return errors;
         }""")
-        for key in ('canvas','table','formula','svg','generated'):
+        for key in ('canvas','table','formula','svg','generated','background'):
             assert checks[key]!='unexpected success' and checks[key],checks
         print('Structured Markdown unsupported content rejected explicitly:',checks)
     finally:

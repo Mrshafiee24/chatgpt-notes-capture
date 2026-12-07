@@ -23,7 +23,7 @@ async function showSessionFiles() {
     const dir=await notesOutput.sessionDirectory(sessionId,session);
     const entries=[];
     for await(const [name,handle] of dir.entries()) {
-      if(handle.kind!=='file' || !/^(?:[1-9]\d*\.png|notes\.(?:pdf|md)|capture_manifest(?:_[1-9]\d*)?\.json)$/.test(name)) continue;
+      if(handle.kind!=='file' || !/^(?:[1-9]\d*\.png|notes\.(?:pdf|md)|notes_part_[0-9]{3}\.pdf|capture_manifest(?:_[1-9]\d*)?\.json)$/.test(name)) continue;
       entries.push({name,handle});
     }
     entries.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true}));

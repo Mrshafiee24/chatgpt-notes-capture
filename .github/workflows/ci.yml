@@ -20,7 +20,7 @@ jobs:
           done
       - name: Validate manifest and assets
         run: |
-          node -e 'const fs=require("node:fs"); const p="chatgpt-notes-capture/"; const m=JSON.parse(fs.readFileSync(p+"manifest.json","utf8")); if(m.manifest_version!==3) throw Error("Expected MV3"); for(const f of [m.background.service_worker,m.action.default_popup,"content.js","segment.js","render.js","conversation.js","structured.js","popup.js","styles.css","output.js","pdf.js","folder.html","folder.js","converter.html","converter.js"]) if(!fs.existsSync(p+f)) throw Error("Missing asset: "+f);'
+          node -e 'const fs=require("node:fs"); const p="chatgpt-notes-capture/"; const m=JSON.parse(fs.readFileSync(p+"manifest.json","utf8")); if(m.manifest_version!==3) throw Error("Expected MV3"); for(const f of [m.background.service_worker,m.action.default_popup,"content.js","segment.js","render.js","conversation.js","structured.js","popup.js","styles.css","output.js","pdf.js","folder.html","folder.js","converter.html","converter.js","offline-html.js"]) if(!fs.existsSync(p+f)) throw Error("Missing asset: "+f);'
       - name: Unit tests
         run: node --test chatgpt-notes-capture/tests/*.test.js
       - name: Validate release package

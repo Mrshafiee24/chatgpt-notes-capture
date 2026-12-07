@@ -183,7 +183,21 @@
         if (png) {
           await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
         }
-        if (pdfWriter) await pdfWriter.addCanvas(canvas,settings.width,pageHeight);
+        if (pdfWriter) {
+          try {
+            await pdfWriter.current.addCanvas(canvas,settings.width,pageHeight);
+          } catch(error) {
+            if(!(error instanceof notesPdf.PdfVolumeFullError)) throw error;
+            const first=pdfWriter.completedPages+1;
+            const last=pdfWriter.completedPages+pdfWriter.current.pages.length;
+            await rpc('SET_STATUS',{status:{phase:'Saving',message:`Saving PDF volume ${pdfWriter.parts.length+1}, pages ${first}–${last}`}});
+            await rpc('SAVE_PDF_PART',{dataUrl:pdfWriter.current.toDataUrl(),part:pdfWriter.parts.length+1,firstPage:first,lastPage:last,final:false});
+            pdfWriter.completedPages=last;
+            pdfWriter.parts.push({first,last});
+            pdfWriter.current=new notesPdf.Writer({layout:settings.pdfLayout||'screen'});
+            await pdfWriter.current.addCanvas(canvas,settings.width,pageHeight);
+          }
+        }
         canvas.width = canvas.height = 0;
         if (!png) {
           await rpc('REGISTER_PAGE', {number:sequence,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
@@ -248,7 +262,7 @@
   }
   async function run(settings) {
     const format=settings.format||'png';
-    const pdfWriter=format==='png'?null:new notesPdf.Writer({layout:settings.pdfLayout||'screen'});
+    const pdfWriter=format==='png'?null:{current:new notesPdf.Writer({layout:settings.pdfLayout||'screen'}),parts:[],completedPages:0};
     const range=settings.scope==='range'?{start:settings.rangeStart,end:settings.rangeEnd}:null;
     const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');},undefined,undefined,range);
     const verify = () => notesConversation.assertUnchanged(selected,settings.scope,range);
@@ -272,13 +286,17 @@
     verify();
     if(pdfWriter) {
       await rpc('SET_STATUS',{status:{phase:'Saving',message:`Building PDF (${number-settings.startNumber} pages)`}});
-      await rpc('SAVE_PDF',{dataUrl:pdfWriter.toDataUrl(),pageCount:number-settings.startNumber});
+      if(pdfWriter.parts.length) {
+        await rpc('SAVE_PDF_PART',{dataUrl:pdfWriter.current.toDataUrl(),part:pdfWriter.parts.length+1,firstPage:pdfWriter.completedPages+1,lastPage:number-settings.startNumber,final:true});
+      } else {
+        await rpc('SAVE_PDF',{dataUrl:pdfWriter.current.toDataUrl(),pageCount:number-settings.startNumber});
+      }
     }
     if(markdown) {
       await rpc('SET_STATUS',{status:{phase:'Saving',message:'Saving academic Markdown'}});
       await rpc('SAVE_MARKDOWN',{content:markdown.text,hasExternalAssets:markdown.hasExternalAssets});
     }
-    return {count:number-settings.startNumber, forcedSplits, replies:selected.length,loaded};
+    return {count:number-settings.startNumber, forcedSplits, replies:selected.length,loaded,pdfVolumes:pdfWriter?.parts.length?pdfWriter.parts.length+1:pdfWriter?1:0};
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message.type === 'CANCEL_CAPTURE') {if (running && message.jobId === jobId) {cancelled = true;sendResponse({ok:true});} else sendResponse({error:'No matching job'});return;}
@@ -292,7 +310,7 @@
     running = true;cancelled = false;jobId = message.jobId;
     sendResponse({ok:true});
     run(settings).then(async result => {
-      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies}/${result.loaded} loaded replies; ${result.count} pages; ${settings.format==='pdf'?'PDF':settings.format==='both'?'PNG + PDF':'PNG'} output; ${result.forcedSplits} forced splits. Full conversation coverage unknown.`}});
+      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies}/${result.loaded} loaded replies; ${result.count} pages; ${result.pdfVolumes>1?`${result.pdfVolumes} PDF volumes`:settings.format==='pdf'?'PDF':settings.format==='both'?'PNG + PDF':'PNG'} output; ${result.forcedSplits} forced splits. Full conversation coverage unknown.`}});
     }).catch(async error => {
       await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Failed',message:String(error.message || error)}}).catch(()=>{});
     }).finally(() => {running=false;jobId=null;});

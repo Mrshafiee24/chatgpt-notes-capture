@@ -56,7 +56,7 @@ def build_page(browser, *, scale=1):
 
     page.expose_binding("captureRealViewport", screenshot)
     page.evaluate("""() => {
-      window.savedPngs=[]; window.savedPdf=null; window.savedMarkdown=null; window.finished=null;
+      window.savedPngs=[]; window.savedPdf=null; window.savedPdfParts=[]; window.savedMarkdown=null; window.finished=null;
       window.captureScreens=0; window.pauses=0;window.states=[];
       window.mockCancel=false;window.failPdf=false;
       window.chrome={runtime:{
@@ -84,6 +84,10 @@ def build_page(browser, *, scale=1):
           if(message.type==='SAVE_PDF'){
             if(window.failPdf) return {error:'Simulated PDF write failure'};
             window.savedPdf=message;return {ok:true};
+          }
+          if(message.type==='SAVE_PDF_PART'){
+            if(window.failPdf) return {error:'Simulated PDF volume write failure'};
+            window.savedPdfParts.push(message);return {ok:true};
           }
           if(message.type==='SAVE_MARKDOWN'){
             window.savedMarkdown=message;return {ok:true};
@@ -118,6 +122,7 @@ def run_capture(page, format_name, *, fail_pdf=False, cancel=False, structured='
     return page.evaluate("""() => ({result:window.finished,
       pngs:window.savedPngs.map(x=>({filename:x.filename,base64:x.dataUrl.split(',')[1],height:x.height,page:x.page})),
       pdf:window.savedPdf?.dataUrl.split(',')[1]||null,
+      parts:window.savedPdfParts.map(item=>({part:item.part,firstPage:item.firstPage,lastPage:item.lastPage,final:item.final,base64:item.dataUrl.split(',')[1]})),
       markdown:window.savedMarkdown?.content||null,
       pagesOnly:window.pagesOnly||[],screens:window.captureScreens,
       pauses:window.pauses,progress:window.states})""")
@@ -239,5 +244,29 @@ if __name__ == '__main__':
             assert page.evaluate('window.finished.phase')=='Cancelled'
             print('E2E forced-split warning displayed and review cancellation passed')
             page.close()
+
+            for mode in ('pdf','both'):
+                page=build_page(browser)
+                page.evaluate("""() => {
+                  const original=notesPdf.Writer.prototype.addCanvas;
+                  let calls=0;
+                  let tripped=false;
+                  notesPdf.Writer.prototype.addCanvas=async function(...args){
+                    calls++;
+                    if(!tripped && calls===2){tripped=true;throw new notesPdf.PdfVolumeFullError();}
+                    return original.call(this,...args);
+                  };
+                }""")
+                result=run_capture(page,mode)
+                assert result['result']['phase']=='Completed',result['result']
+                assert result['pdf'] is None
+                assert len(result['parts'])==2,[{key:part[key] for key in ('part','firstPage','lastPage','final')} for part in result['parts']]
+                assert [(part['firstPage'],part['lastPage'],part['final']) for part in result['parts']]==[(1,1,False),(2,3,True)]
+                for part in result['parts']:
+                    blob=base64.b64decode(part['base64'])
+                    assert b'/Count ' + str(part['lastPage']-part['firstPage']+1).encode() in blob
+                assert len(result['pngs'])==(0 if mode=='pdf' else 3)
+                print(f'E2E {mode} automatic PDF volume rollover retains all pages')
+                page.close()
         finally:
             browser.close()

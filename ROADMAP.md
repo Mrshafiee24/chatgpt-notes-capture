@@ -24,4 +24,10 @@ The next version now includes a Screen/A4 image-PDF writer, lossless high-densit
 
 **Remaining release gate:** confirm real logged-in ChatGPT selectors and complex Persian/KaTeX rendering, actual Chrome Downloads and authorized-folder permissions, a second external PDF viewer, and end-to-end memory for long conversations. Do not tag or publish before the user explicitly accepts the live results.
 
-Standalone HTML and searchable text-PDF remain research candidates. Their implementation requires reliable resource packaging, CSS isolation, Persian logical text order and formula fidelity. Until those are verified, the image-based PDF is the reliable appearance-preserving output and Markdown is an optional semantic supplement.
+Standalone **semantic** HTML and searchable text-PDF remain research candidates. Their implementation requires reliable resource packaging, CSS isolation, Persian logical text order and formula fidelity. The supported offline **visual HTML** uses embedded PNG pages with no copied active content and cannot be searched or selected. Until semantic fidelity is verified, image-based PDF remains the authoritative appearance-preserving output and Markdown is an optional semantic supplement.
+
+## Latest long-session reliability improvements
+
+PDF capture now rotates into separately saved lossless PDF volumes when 32 MiB of compressed page streams would be exceeded. Normal captures continue to save `notes.pdf`; large captures save all ordered `notes_part_NNN.pdf` files and list their exact page ranges in the capture manifest. Earlier completed volumes remain available after interruptions, while PNG + PDF continues to offer the strongest individual-page recovery. Chrome Downloads also verifies the expected number of bytes before incrementing saved-file counters. PNG-based recovery supports the same PDF volumes and a safe, static offline visual HTML archive with all PNGs embedded. This HTML is not semantic or searchable.
+
+Real Chrome screenshot → PDF/PNG → Python disk-write tests now cover 5, 20 and 50 academic sections, in addition to the PDF-only processing benchmark. Native browser download and folder permission handling, true live ChatGPT, a second independent PDF renderer, and Searchable PDF still require separate acceptance. See `docs/VALIDATION.md`.

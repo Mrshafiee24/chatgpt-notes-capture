@@ -126,9 +126,81 @@ with sync_playwright() as pw:
           {'name':'3.png','mimeType':'image/png','buffer':source_png},
         ])
         page.locator('#buildPdf').click()
-        assert page.locator('#builderState').inner_text()=='Missing page numbers'
+        assert 'Missing page numbers' in page.locator('#builderMessage').inner_text()
         assert page.locator('#downloadPdf').is_hidden()
         print('Missing PNG page recovery guard passed')
+
+        # Force the exact PDF rollover path with a tiny test-only capacity.
+        # Production remains capped at 32 MiB per lossless PDF volume.
+        page.evaluate('''async () => {
+          const Original=notesPdf.Writer;
+          const bitmap=await createImageBitmap(document.querySelector('#pngFiles').files[0]);
+          const canvas=document.createElement('canvas');canvas.width=bitmap.width;canvas.height=bitmap.height;
+          const ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(bitmap,0,0);
+          const trial=new Original();await trial.addCanvas(canvas);
+          bitmap.close();
+          const limit=trial.compressedBytes+1;
+          notesPdf.Writer=class extends Original {
+            constructor(options) {super({...options,maxCompressedBytes:limit});}
+          };
+        }''')
+        page.locator('#pngFiles').set_input_files([
+          {'name':'1.png','mimeType':'image/png','buffer':source_png},
+          {'name':'2.png','mimeType':'image/png','buffer':source_png},
+        ])
+        page.locator('#buildPdf').click()
+        page.locator('#volumeDownloads').wait_for(state='visible',timeout=15000)
+        volume_info=page.evaluate('''async () => {
+          const links=[...document.querySelectorAll('#volumeList a')];
+          return await Promise.all(links.map(async link=>{
+            const buffer=await fetch(link.href).then(response=>response.arrayBuffer());
+            const bytes=new Uint8Array(buffer);
+            return {name:link.download,label:link.textContent,header:new TextDecoder().decode(bytes.slice(0,8)),length:bytes.length};
+          }));
+        }''')
+        assert [item['name'] for item in volume_info]==['notes_part_001.pdf','notes_part_002.pdf'],volume_info
+        assert all(item['header'].startswith('%PDF-1.4') for item in volume_info)
+        assert 'pages 1–1' in volume_info[0]['label'] and 'pages 2–2' in volume_info[1]['label']
+        print('PNG recovery rolls over to ordered PDF volumes without losing pages')
+
+        # Generate a standalone visual HTML archive from the same PNGs.
+        # Verify that a file:// re-open with all network requests denied still
+        # displays both images and never executes embedded source scripts.
+        page.locator('#pngFiles').set_input_files([
+          {'name':'2.png','mimeType':'image/png','buffer':source_png},
+          {'name':'1.png','mimeType':'image/png','buffer':source_png},
+        ])
+        page.locator('#buildHtml').click()
+        page.locator('#downloadHtml').wait_for(state='visible',timeout=15000)
+        standalone=page.evaluate('''async () => {
+          const bytes=await fetch(document.querySelector('#downloadHtml').href).then(r=>r.arrayBuffer());
+          return new TextDecoder().decode(bytes);
+        }''')
+        assert standalone.count('data:image/png;base64,')==2
+        assert "default-src 'none'" in standalone and "script-src 'none'" in standalone
+        assert '<script' not in standalone and 'http://' not in standalone and 'https://' not in standalone
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as temp_dir:
+            archive=Path(temp_dir)/'notes.html'
+            archive.write_text(standalone,encoding='utf-8')
+            offline=browser.new_page()
+            requests=[]
+            offline.route('**/*',lambda route:(requests.append(route.request.url),route.abort()) if route.request.url.startswith(('http://','https://')) else route.continue_())
+            offline.goto(archive.as_uri())
+            images=offline.locator('figure.page img')
+            assert images.count()==2
+            assert all(images.nth(i).evaluate('(image)=>image.complete && image.naturalWidth===12 && image.naturalHeight===8') for i in range(2))
+            assert not requests
+            offline.close()
+        print('Standalone offline HTML preserves both PNG pages with no network or scripts')
+        # Header-only fake PNGs must be rejected even when the expected magic
+        # bytes and IHDR marker are present: the image cannot be decoded.
+        corrupted=b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+        page.locator('#pngFiles').set_input_files([{'name':'1.png','mimeType':'image/png','buffer':corrupted}])
+        page.locator('#buildHtml').click()
+        assert page.locator('#builderState').inner_text()=='HTML conversion failed'
+        assert page.locator('#downloadHtml').is_hidden()
+        print('Incomplete PNG archive is rejected before HTML export')
 
         # Multi-page compression smoke test. These are synthetic pages, not an
         # extrapolated guarantee about large live ChatGPT conversations.

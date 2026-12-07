@@ -6,7 +6,7 @@
   <form id="settings">
     <label>Capture scope<select id="scope"><option value="last">Last assistant response</option><option value="all">All loaded responses</option><option value="range">Loaded reply range</option></select></label>
     <div id="rangeFields" class="row" hidden><label>First reply<input id="rangeStart" type="number" min="1" max="10000" value="1" required></label><label>Last reply<input id="rangeEnd" type="number" min="1" max="10000" value="1" required></label></div>
-    <label>Output format<select id="format"><option value="png">PNG images</option><option value="pdf">One PDF</option><option value="both">PNG images + PDF</option></select></label>
+    <label>Output format<select id="format"><option value="png">PNG images</option><option value="pdf">PDF (splits into volumes if large)</option><option value="both">PNG images + PDF volumes if needed</option></select></label>
     <label>Session name<input id="folder" type="text" maxlength="36" value="ML_Notes" pattern="[A-Za-z0-9_\-]+" required></label>
     <button id="startBtn" type="submit">Capture notes</button>
     <details id="advancedSettings"><summary>Advanced settings</summary>
@@ -27,7 +27,7 @@
     <button type="button" class="secondary" id="chooseFolderBtn">Choose save folder</button>
     <button type="button" class="secondary" id="downloadsBtn">Open downloads</button>
     <button type="button" class="secondary" id="exportBtn" disabled>Export capture manifest</button>
-    <button type="button" class="secondary" id="rebuildPdfBtn">Rebuild PDF from saved PNGs</button>
+    <button type="button" class="secondary" id="rebuildPdfBtn">Rebuild PDF / offline HTML from PNGs</button>
     <small id="outputSession"></small>
     <h2 class="small-heading">Recent sessions</h2><div id="historyList" class="history-list"><small>No sessions yet</small></div>
     <button type="button" class="secondary" id="diagnosticsBtn">Inspect page structure</button>

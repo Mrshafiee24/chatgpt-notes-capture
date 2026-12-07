@@ -14,7 +14,7 @@ function fixture() {
   const sender = {tab,frameId:0,documentId:'doc'};
   const storage = {};
   let state = 'complete', listener, focused = true, ack = {ok:true}, removed;
-  let downloadCalls = 0;
+  let downloadCalls = 0,wrongSize=false;
   let activated, focusChanged, alarmListener, startupListener, installedListener, captureHook=()=>{};
   const requests=[];
   const opened=[],shown=[],directFiles=new Map();
@@ -38,10 +38,15 @@ function fixture() {
     runtime:{id:'ext',getURL:path=>`chrome-extension://ext/${path}`,onMessage:{addListener(fn){listener=fn;}},onStartup:{addListener(fn){startupListener=fn;}},onInstalled:{addListener(fn){installedListener=fn;}}},
     alarms:{async create(){},onAlarm:{addListener(fn){alarmListener=fn;}}},
     storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){Object.assign(storage,structuredClone(value));}}},
-    tabs:{async query(){return [tab];},async create(options){opened.push(options.url);return {id:2};},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,abc';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
+    tabs:{async query(){return [tab];},async create(options){opened.push(options.url);return {id:2};},async sendMessage(){return ack;},async captureVisibleTab(){captureHook();return 'data:image/png;base64,YWJj';},onRemoved:{addListener(fn){removed=fn;}},onUpdated:event(),onActivated:{addListener(fn){activated=fn;}}},
     windows:{async get(){return {focused};},onFocusChanged:{addListener(fn){focusChanged=fn;}}},
     scripting:{async executeScript(){return [{documentId:'doc'}];}},
-    downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){return [{id:10,state,exists:true,fileSize:120,error:'NETWORK_FAILED'}];},async show(id){shown.push(id);},async cancel(){}},
+    downloads:{async download(options){requests.push(options);downloadCalls++;return 10;},async search(){
+      const url=requests.at(-1)?.url||'';
+      const payload=url.split(',')[1]||'';
+      const bytes=url.includes(';base64,')?Buffer.from(payload,'base64').length:Buffer.byteLength(decodeURIComponent(payload));
+      return [{id:10,state,exists:true,fileSize:wrongSize?bytes+1:bytes,error:'NETWORK_FAILED'}];
+    },async show(id){shown.push(id);},async cancel(){}},
   };
   const boot=()=>vm.runInNewContext(code,{chrome,crypto:webcrypto,setTimeout,Date,console,
     notesOutput,TextEncoder,importScripts:()=>{}});
@@ -49,8 +54,8 @@ function fixture() {
   const call=(message,from={id:'ext'})=>new Promise(resolve=>listener(message,from,resolve));
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
-  const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,directFiles,history:()=>storage.captureHistory,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png'});
+  return {call,status,directFiles,history:()=>storage.captureHistory,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -85,6 +90,13 @@ test('interrupted download is never counted or reported completed',async()=>{
   assert.match((await f.save()).error,/interrupted/);assert.equal(f.status().count,0);
   await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});assert.equal(f.status().phase,'Failed');
 });
+test('completed download with fewer or extra bytes is rejected and never counted',async()=>{
+  const f=fixture();await f.call({type:'START',settings});f.setWrongSize(true);
+  assert.match((await f.save()).error,/byte count mismatch/);
+  assert.equal(f.status().count,0);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.status().phase,'Failed');
+});
 test('concurrent starts allow only one job',async()=>{
   const f=fixture();const results=await Promise.all([f.call({type:'START',settings}),f.call({type:'START',settings})]);
   assert.equal(results.filter(r=>r.ok).length,1);assert.equal(results.filter(r=>r.error).length,1);
@@ -92,7 +104,7 @@ test('concurrent starts allow only one job',async()=>{
 test('wrong document or filename cannot request a download',async()=>{
   const f=fixture();await f.call({type:'START',settings});
   assert.match((await f.job('CAPTURE_SCREEN',{}, {...f.sender,documentId:'other'})).error,/unauthorized/);
-  assert.match((await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'bad.png'})).error,/filename/);
+  assert.match((await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'bad.png'})).error,/filename/);
   assert.equal(f.downloadCalls(),0);
 });
 test('background tab pauses and resumes without capturing or resetting numbering',async()=>{
@@ -101,7 +113,7 @@ test('background tab pauses and resumes without capturing or resetting numbering
   assert.equal(f.status().nextNumber,1);assert.equal(f.downloadCalls(),0);
   assert.match((await f.call({type:'START',settings})).error,/already running/);
   f.setFocus(true);assert.equal((await f.job('WAIT_VISIBLE')).ready,true);
-  assert.equal(f.status().phase,'Capturing');assert.equal((await f.job('CAPTURE_SCREEN')).dataUrl,'data:image/png;base64,abc');
+  assert.equal(f.status().phase,'Capturing');assert.equal((await f.job('CAPTURE_SCREEN')).dataUrl,'data:image/png;base64,YWJj');
 });
 test('paused job can be cancelled',async()=>{
   const f=fixture();await f.call({type:'START',settings});
@@ -143,7 +155,7 @@ test('rapid tab or window switching discards in-flight screenshot and preserves 
     const result=await f.job('CAPTURE_SCREEN');assert.equal(result.paused,true);assert.equal(result.dataUrl,undefined);
     assert.equal(f.status().phase,'Paused');assert.equal(f.status().count,1);assert.equal(f.status().nextNumber,2);
     f.setCaptureHook(()=>{});assert.equal((await f.job('WAIT_VISIBLE')).ready,true);
-    assert.equal((await f.job('CAPTURE_SCREEN')).dataUrl,'data:image/png;base64,abc');
+    assert.equal((await f.job('CAPTURE_SCREEN')).dataUrl,'data:image/png;base64,YWJj');
   }
 });
 test('cancellation prevents further screenshots and overrides completion',async()=>{
@@ -158,7 +170,7 @@ test('selected pages are numbered consecutively and manifest excludes private id
   const f=fixture();await f.call({type:'START',settings});
   await f.job('SET_STATUS',{status:{phase:'Capturing',totalReplies:1,loadedReplies:3}});
   for(const [number,page] of [[1,2],[2,4]]) {
-    const r=await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:`ChatGPT_Notes/test/${number}.png`,height:900,reply:1,page});assert.equal(r.ok,true);
+    const r=await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:`ChatGPT_Notes/test/${number}.png`,height:900,reply:1,page});assert.equal(r.ok,true);
   }
   await f.job('SET_STATUS',{status:{phase:'Capturing',completedReplies:1}});
   await f.job('JOB_FINISHED',{result:{phase:'Completed',count:2}});
@@ -224,6 +236,49 @@ test('combined output requires PDF in addition to saved PNGs',async()=>{
   assert.equal(f.status().pdfSaved,true);
   assert.equal(f.requests.length,2);
 });
+test('PDF overflow splits into ordered, durably saved volumes with correct manifest',async()=>{
+  const f=fixture();await f.call({type:'START',settings:{...settings,format:'both'}});
+  for(let n=1;n<=4;n++) {
+    assert.equal((await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:`ChatGPT_Notes/test/${n}.png`,height:400})).ok,true);
+    if(n===2) {
+      assert.equal((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:1,firstPage:1,lastPage:2,final:false})).ok,true);
+      assert.equal(f.status().pdfSaved,false);
+    }
+  }
+  assert.match((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:2,firstPage:4,lastPage:4,final:true})).error,/mismatch/);
+  assert.match((await f.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:4})).error,/no longer available/);
+  assert.equal((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:2,firstPage:3,lastPage:4,final:true})).ok,true);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:4}});
+  assert.equal(f.status().phase,'Completed');
+  assert.equal(f.status().pdfParts.length,2);
+  assert.deepEqual(f.status().pdfParts.map(x=>[x.firstPage,x.lastPage]),[[1,2],[3,4]]);
+  assert.match(f.requests.at(-1).filename,/notes_part_002\.pdf$/);
+  await f.call({type:'EXPORT_MANIFEST'});
+  const manifest=JSON.parse(decodeURIComponent(f.requests.at(-1).url.split(',')[1]));
+  assert.equal(manifest.schemaVersion,4);
+  assert.deepEqual(manifest.pdfParts.map(x=>[x.firstPage,x.lastPage]),[[1,2],[3,4]]);
+  assert.ok(!('downloadId' in manifest.pdfParts[0]));
+});
+
+test('incomplete PDF volumes can never be reported Completed',async()=>{
+  const f=fixture();await f.call({type:'START',settings:{...settings,format:'pdf'}});
+  for(let n=1;n<=3;n++) await f.job('REGISTER_PAGE',{number:n,height:350});
+  await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:1,firstPage:1,lastPage:2,final:false});
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:3}});
+  assert.equal(f.status().phase,'Failed');
+  assert.equal(f.status().pdfParts.length,1);
+  assert.equal(f.status().pdfSaved,false);
+});
+
+test('chosen-folder writes retain multiple PDF volumes and reject collisions',async()=>{
+  const f=fixture();await f.call({type:'START',settings:{...settings,format:'pdf',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
+  for(let n=1;n<=3;n++)await f.job('REGISTER_PAGE',{number:n,height:350});
+  assert.equal((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:1,firstPage:1,lastPage:2,final:false})).ok,true);
+  assert.equal((await f.job('SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:2,firstPage:3,lastPage:3,final:true})).ok,true);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:3}});
+  assert.equal(f.status().phase,'Completed');
+  assert.deepEqual([...f.directFiles.keys()],['notes_part_001.pdf','notes_part_002.pdf']);
+});
 test('Markdown is optional, persisted and required for completed jobs when selected',async()=>{
   const f=fixture();
   await f.call({type:'START',settings:{...settings,structured:'markdown'}});
@@ -243,7 +298,7 @@ test('Markdown is optional, persisted and required for completed jobs when selec
   assert.equal(g.status().mdSaved,true);
   await g.call({type:'EXPORT_MANIFEST'});
   const manifest=JSON.parse(decodeURIComponent(g.requests.at(-1).url.split(',')[1]));
-  assert.equal(manifest.schemaVersion,3);
+  assert.equal(manifest.schemaVersion,4);
   assert.equal(manifest.markdown.filename,'notes.md');
   assert.equal(manifest.markdown.hasExternalAssets,false);
   assert.ok(!JSON.stringify(manifest).includes('Deep Learning'));
@@ -254,7 +309,7 @@ test('chosen-folder destination saves Markdown and PDF with completion metadata'
   const destinationId='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const result=await f.call({type:'START',settings:{...settings,format:'both',structured:'markdown',destinationId}});
   assert.equal(result.ok,true,result.error);
-  await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png',height:500});
+  await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png',height:500});
   await f.job('SAVE_MARKDOWN',{content:'## فارسی و Speech AI\n',hasExternalAssets:false});
   await f.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:1});
   await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
@@ -268,7 +323,7 @@ test('chosen-folder destination saves Markdown and PDF with completion metadata'
 
 test('failed direct Markdown write cannot be mistaken for completed export',async()=>{
   const f=fixture();await f.call({type:'START',settings:{...settings,structured:'markdown',destinationId:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'}});
-  await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,abc',filename:'ChatGPT_Notes/test/1.png',height:300});
+  await f.job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png',height:300});
   await f.job('SAVE_MARKDOWN',{content:'## Safe',hasExternalAssets:false});
   assert.match((await f.job('SAVE_MARKDOWN',{content:'## Duplicate',hasExternalAssets:false})).error,/no longer available/);
   assert.equal(f.status().mdSaved,true);

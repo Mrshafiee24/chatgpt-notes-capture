@@ -30,6 +30,7 @@
 !/chatgpt-notes-capture/output.js
 !/chatgpt-notes-capture/converter.html
 !/chatgpt-notes-capture/converter.js
+!/chatgpt-notes-capture/offline-html.js
 !/chatgpt-notes-capture/pdf.js
 !/chatgpt-notes-capture/folder.html
 !/chatgpt-notes-capture/folder.js
@@ -46,4 +47,5 @@
 !/chatgpt-notes-capture/tests/e2e_capture_fixture.py
 !/chatgpt-notes-capture/tests/pdf_visual_fixture.py
 !/chatgpt-notes-capture/tests/pdf_benchmark.py
+!/chatgpt-notes-capture/tests/capture_benchmark.py
 !/chatgpt-notes-capture/tests/structured_fixture.py

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Automatically roll over long lossless image PDFs into consecutively numbered `notes_part_NNN.pdf` volumes at the 32 MiB compressed-stream limit, retaining already saved volumes and verifying contiguous page coverage before reporting success. Small sessions still receive a single `notes.pdf`.
+- Rebuild long PDFs from existing PNGs using the same volume rollover, preserving complete sequence checks. Add a CSP-locked, fully offline image-based HTML archive with all selected PNG pages embedded and no copied ChatGPT DOM or external assets.
+- Check the exact file byte count of completed Chrome downloads, reject mismatches, and test both destination modes, interrupted downloads, partial PDFs and volume counts.
+- Add measured real-Chrome screenshot → PNG/PDF → disk-write benchmarks for 5, 20 and 50 academic sections, including sampled browser process RSS and output size. Clarify remaining Searchable PDF and semantic HTML fidelity blockers.
+- Guard optional Markdown against silent omission of CSS background images and charts.
 - Add near-real Chrome end-to-end screenshot capture regressions for PNG/PDF/both, RTL academic content, page review, forced-split warnings, cancellation, pause and PDF save/compression failures.
 - Independently decode and rasterize Screen/A4 PDFs through Chrome PDFium and compare rendered pixels against the original PNG; benchmark 5/20/50-page A4 encoding time and process/JS memory.
 - Retain completed PNG pages before attempting each corresponding PDF page; add a 15-minute MV3 watchdog for stalled jobs and a shorter cancellation timeout without terminating intentionally paused sessions. Avoid watchdog/download races and record Chrome restart/extension-update failures in recent session history.

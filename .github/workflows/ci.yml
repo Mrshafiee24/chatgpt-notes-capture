@@ -5,15 +5,32 @@ on:
     branches: ['**']
   pull_request:
   workflow_call:
+    inputs:
+      source_ref:
+        description: Immutable source commit to validate for a release
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Confirm validated source
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -35,6 +52,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || github.sha }}
+          persist-credentials: false
+      - name: Confirm browser-test source
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref || github.sha }}
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'

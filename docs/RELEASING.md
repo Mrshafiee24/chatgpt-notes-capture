@@ -44,3 +44,24 @@ For user installation, unzip and select the contained `chatgpt-notes-capture/` f
 4. `.github/workflows/release.yml` runs the full unit and Chrome browser CI checks, checks the tag against the manifest, rebuilds the ZIP and publishes a GitHub Release with that ZIP attached. RC tags are marked as prereleases, never latest stable. Verify its Actions run and the published release assets before reporting publication complete.
 
 Never include screenshots, conversations, browser profiles, tokens, private notes, downloaded models, or generated test artifacts in a release. Releases after `v1.6.1` use the current source-available license; do not incorrectly advertise them as MIT-licensed.
+
+## Recover a failed candidate publication
+
+When a candidate tag exists but its publication failed, do not move or recreate
+the tag. On the main branch, run **Publish tagged extension** manually with
+the existing candidate tag. The workflow resolves the annotated tag to a
+commit, validates that exact commit, builds its ZIP, transfers the archive
+as an artifact, checks its SHA-256, and checks the remote tag again before
+publication. The publishing job alone has contents-write permission.
+
+An explicit change to `.github/release-request.json` on main can also trigger
+candidate recovery. Its tag and full commit must agree. Neither recovery path
+permits stable publication. An existing release is never overwritten; a
+matching published archive is accepted without changes, while an incomplete
+or different release requires maintainer inspection.
+
+If GitHub prevents jobs from starting, a maintainer may publish a locally
+validated candidate from the existing tag using the GitHub Releases UI.
+Verify the archive against the tagged source first, attach the versioned ZIP,
+mark it as a prerelease, and disclose that hosted CI did not run successfully.
+Do not treat local validation as a successful GitHub Actions run.

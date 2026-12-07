@@ -16,6 +16,7 @@
 !/docs/VALIDATION.md
 !/.github/
 !/.github/workflows/
+!/.github/release-request.json
 !/.github/workflows/ci.yml
 !/.github/workflows/release.yml
 !/chatgpt-notes-capture/

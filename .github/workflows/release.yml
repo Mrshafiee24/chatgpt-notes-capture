@@ -4,20 +4,97 @@ on:
   push:
     tags:
       - 'v*.*.*'
+    branches: [main]
+    paths:
+      - '.github/release-request.json'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Existing annotated release candidate tag (e.g. v1.7.0-rc.2)
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
-  validate:
-    uses: ./.github/workflows/ci.yml
-  release:
-    needs: validate
-    permissions:
-      contents: write
+  resolve:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - name: Read explicit recovery request from main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate release tag input
+        id: tag
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          expected_commit=
+          if [[ "$EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+            RELEASE_TAG="$(python -c 'import json; print(json.load(open(".github/release-request.json"))["tag"])')"
+            expected_commit="$(python -c 'import json; print(json.load(open(".github/release-request.json"))["commit"])')"
+            [[ "$expected_commit" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]; then
+            echo 'Invalid release tag' >&2
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" == workflow_dispatch || "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$RELEASE_TAG" != *-rc.* || "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Manual recovery must run from main for a release candidate' >&2
+            exit 1
+            fi
+          fi
+          echo "name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "expected_commit=$expected_commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.name }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Resolve and verify the existing annotated tag
+        id: source
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.name }}
+          EXPECTED_COMMIT: ${{ steps.tag.outputs.expected_commit }}
+        run: |
+          test "$(git cat-file -t "refs/tags/$RELEASE_TAG")" = tag
+          commit="$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")"
+          test "$(git rev-parse HEAD)" = "$commit"
+          if [[ -n "$EXPECTED_COMMIT" ]]; then
+            test "$commit" = "$EXPECTED_COMMIT"
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$commit" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+  validate:
+    needs: resolve
+    uses: ./.github/workflows/ci.yml
+    with:
+      source_ref: ${{ needs.resolve.outputs.commit }}
+  package:
+    needs: [resolve, validate]
+    runs-on: ubuntu-latest
+    outputs:
+      sha256: ${{ steps.archive.outputs.sha256 }}
+      artifact_name: ${{ steps.archive.outputs.artifact_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -26,8 +103,10 @@ jobs:
           python-version: '3.10'
       - name: Validate tag and manifest
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
         run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
           python - <<'PY'
           import json, os
           from scripts.package_release import release_version
@@ -40,18 +119,70 @@ jobs:
       - name: Unit tests
         run: node --test chatgpt-notes-capture/tests/*.test.js
       - name: Build and verify ZIP
+        id: archive
+        env:
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           python scripts/package_release.py
           python scripts/package_release.py --check
+          archive="dist/ChatGPT_Notes_Capture_${RELEASE_TAG}.zip"
+          test -f "$archive"
+          echo "sha256=$(sha256sum "$archive" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "artifact_name=extension-$RELEASE_TAG-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.archive.outputs.artifact_name }}
+          path: dist/ChatGPT_Notes_Capture_${{ needs.resolve.outputs.tag }}.zip
+          if-no-files-found: error
+  release:
+    needs: [resolve, package]
+    concurrency:
+      group: publish-${{ needs.resolve.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.package.outputs.artifact_name }}
+          path: dist
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.tag }}
+          RELEASE_COMMIT: ${{ needs.resolve.outputs.commit }}
+          EXPECTED_SHA256: ${{ needs.package.outputs.sha256 }}
         run: |
-          args=(--verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG" --generate-notes)
+          archive="dist/ChatGPT_Notes_Capture_${RELEASE_TAG}.zip"
+          test "$(sha256sum "$archive" | cut -d' ' -f1)" = "$EXPECTED_SHA256"
+          actual="$(git ls-remote --exit-code "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$RELEASE_TAG^{}" | cut -f1)"
+          test "$actual" = "$RELEASE_COMMIT"
+          export GH_REPO="$GITHUB_REPOSITORY"
+          # A failed API lookup is not evidence that a release is absent.
+          # Check published and draft releases before creating anything.
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -s --arg tag "$RELEASE_TAG" '[.[][] | select(.tag_name == $tag)]' > /tmp/existing.json
+          count="$(jq 'length' /tmp/existing.json)"
+          if [[ "$count" != 0 ]]; then
+            test "$count" = 1
+            test "$(jq -r '.[0].draft' /tmp/existing.json)" = false
+            expected_rc=false
+            if [[ "$RELEASE_TAG" == *-rc.* ]]; then expected_rc=true; fi
+            test "$(jq -r '.[0].prerelease' /tmp/existing.json)" = "$expected_rc"
+            mkdir -p /tmp/existing-asset
+            gh release download "$RELEASE_TAG" --pattern "$(basename "$archive")" --dir /tmp/existing-asset
+            test "$(sha256sum "/tmp/existing-asset/$(basename "$archive")" | cut -d' ' -f1)" = "$EXPECTED_SHA256"
+            echo 'Matching release already exists; no changes made'
+            exit 0
+          fi
+          args=(--verify-tag --title "ChatGPT Notes Capture $RELEASE_TAG")
           if [[ "$RELEASE_TAG" == *-rc.* ]]; then
             args+=(--prerelease --latest=false)
             printf '%s\n' 'Release candidate: automated validation passed. Live ChatGPT capture, real OS-folder permission recovery, and a second independent PDF viewer still require acceptance before a stable release.' > /tmp/rc-notes.md
             args+=(--notes-file /tmp/rc-notes.md)
+          else
+            args+=(--generate-notes)
           fi
-          gh release create "$RELEASE_TAG" dist/*.zip "${args[@]}"
+          gh release create "$RELEASE_TAG" "$archive" "${args[@]}"
+          gh release view "$RELEASE_TAG" --json url,isPrerelease,assets

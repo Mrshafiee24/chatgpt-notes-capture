@@ -27,4 +27,18 @@
 
 ## Manual release gate
 
+For the native Windows permission check, use a separate browser profile with
+the tagged unpacked extension and a new empty temporary output directory.
+Open a completed, non-private test conversation, invoke the toolbar popup,
+choose the temporary directory and approve the browser's real write prompt.
+Record browser version and the number of prompts. Run a long PDF capture with
+the popup open; repeat with the popup closed after starting. Reopen the popup
+and record the displayed permission state before any renewal. If access is
+revoked during saving, renew the same destination and confirm that the
+pending output completes without a new capture. Check PNG and PDF files on
+disk and repeat after a normal browser restart. Cancel a picker and verify
+the prior destination remains selected. Do not use personal folders or
+automatically approve security prompts. Record any failed selection or
+unavailable interaction as unverified, not a passing native grant test.
+
 Record Chrome version, display scaling, output directory type, session page count, screenshot comparison results, PDF viewer(s), peak browser memory, error messages and test date. Fix failures and rerun affected checks. The release candidate can be published with these limitations explicitly documented. Before stable publication, complete the live acceptance checks, obtain approval, remove the RC `version_name` from the manifest, update the changelog and publish the approved stable tag. Do not equate synthetic fixture passes with final live acceptance.

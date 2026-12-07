@@ -87,15 +87,55 @@ def run():
                   const checked=[];
                   for(const file of saved){
                     const actual=await (await session.getFileHandle(file.filename)).getFile();
-                    checked.push({name:file.filename,bytes:actual.size,expected:file.fileSize});
+                    const actualBytes=new Uint8Array(await actual.arrayBuffer());
+                    const url=file.filename==='1.png'?png:file.filename==='notes.pdf'?pdf:md;
+                    const expectedBytes=notesOutput.bytesFromDataUrl(url);
+                    checked.push({name:file.filename,bytes:actual.size,expected:file.fileSize,
+                      exact:actualBytes.length===expectedBytes.length &&
+                        actualBytes.every((value,index)=>value===expectedBytes[index])});
                   }
                   let repeatError='';
                   try{await notesOutput.writeFile(session,'1.png',png)}catch(e){repeatError=e.message}
                   return {checked,repeatError};
                 }""", DESTINATION_ID)
                 assert len(written["checked"]) == 3, written
-                assert all(x["bytes"] == x["expected"] and x["bytes"] > 0 for x in written["checked"]), written
+                assert all(x["bytes"] == x["expected"] and x["bytes"] > 0 and x["exact"] for x in written["checked"]), written
                 assert "already exists" in written["repeatError"], written
+
+                # Fault injection uses an actual OPFS directory/file and
+                # FileSystemWritableFileStream. The wrapper only forces an
+                # interruption *after* a real partial close, so cleanup must
+                # remove the nonempty artifact without touching page 1.
+                rollback = worker.evaluate("""async id => {
+                  const folder=await notesOutput.sessionDirectory(id,'native_fixture');
+                  const fake={
+                    getFileHandle:async(name,options)=>{
+                      const file=await folder.getFileHandle(name,options);
+                      if(name!=='2.png') return file;
+                      return {
+                        getFile:()=>file.getFile(),
+                        createWritable:async()=>({
+                          write:async()=>{
+                            const writer=await file.createWritable();
+                            await writer.write(new Uint8Array([9]));
+                            await writer.close();
+                            throw Error('Injected interruption after partial close');
+                          },
+                          abort:async()=>{}
+                        })
+                      };
+                    },
+                    removeEntry:name=>folder.removeEntry(name)
+                  };
+                  let error='';
+                  try{await notesOutput.writeFile(fake,'2.png','data:image/png;base64,YWJj')}
+                  catch(e){error=e.message}
+                  const names=[];
+                  for await(const [name] of folder.entries())names.push(name);
+                  return {error,names:names.sort()};
+                }""", DESTINATION_ID)
+                assert "Injected interruption" in rollback["error"], rollback
+                assert rollback["names"] == ["1.png", "notes.md", "notes.pdf"], rollback
 
                 # With no capture running, switching to Downloads must be explicit.
                 switched = popup.evaluate("""async id => chrome.runtime.sendMessage({
@@ -134,6 +174,7 @@ def run():
                     "selected_folder": created["name"],
                     "permission": persistent["permission"],
                     "files": written["checked"],
+                    "partial_file_rollback": rollback,
                     "action_popup_view": action_view[0],
                     "after_switch_files": still_saved,
                 })

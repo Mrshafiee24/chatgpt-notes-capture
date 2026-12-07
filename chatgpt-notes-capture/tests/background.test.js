@@ -14,7 +14,7 @@ function fixture() {
   const sender = {tab,frameId:0,documentId:'doc'};
   const storage = {};
   let state = 'complete', listener, focused = true, ack = {ok:true}, removed;
-  let downloadCalls = 0,wrongSize=false,failDestinationStorage=false,directoryHook=async()=>{};
+  let downloadCalls = 0,wrongSize=false,failDestinationStorage=false,directoryHook=async()=>{},sessionHook=async()=>{};
   let activated, focusChanged, alarmListener, startupListener, installedListener, captureHook=()=>{};
   const requests=[];
   const opened=[],shown=[],directFiles=new Map();
@@ -22,7 +22,7 @@ function fixture() {
     validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value),
     validFolderId:value=>/^[a-f0-9-]{36}$/i.test(value),
     async directory(){await directoryHook();return {kind:'directory',name:'Test output'};},
-    async sessionDirectory(id,session){return {id,session};},
+    async sessionDirectory(id,session){await sessionHook(id,session);return {id,session};},
     async writeFile(dir,name,dataUrl,beforeCommit=async()=>{}){
       if(directFiles.has(name)) throw new Error('Output file already exists');
       await beforeCommit();
@@ -55,7 +55,7 @@ function fixture() {
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,directFiles,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  return {call,status,directFiles,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setSessionHook:fn=>sessionHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -162,6 +162,30 @@ test('revoked write permission blocks capture without silently switching to down
   assert.equal(f.configuredDestination().id,id);
   assert.equal(f.status(),undefined);
   assert.equal(f.requests.length,0);
+});
+test('permission revoked after START and before page storage never commits a page or falls back to Downloads',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  assert.equal((await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}})).ok,true);
+  assert.equal((await f.call({type:'START',settings:{...settings,destinationId:id}})).ok,true);
+  f.setSessionHook(async()=>{throw Error('Folder permission was revoked during capture');});
+  assert.match((await f.save()).error,/permission was revoked/);
+  assert.equal(f.status().count,0);
+  assert.equal(f.status().files.length,0);
+  assert.equal(f.directFiles.size,0);
+  assert.equal(f.requests.length,0);
+  assert.equal(f.configuredDestination().id,id);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.status().phase,'Failed');
+});
+test('changing destination is blocked in every active phase and preserves its selected ID',async()=>{
+  for(const phase of ['Preparing','Capturing','Saving','Paused','Cancelling']){
+    const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+    assert.equal((await f.call({type:'START',settings:{...settings,destinationId:id}})).ok,true);
+    f.status().phase=phase;
+    assert.match((await f.call({type:'SET_DESTINATION',expectedId:id,destination:null})).error,/active capture/);
+    assert.equal(f.configuredDestination().id,id,phase);
+  }
 });
 test('interrupted download is never counted or reported completed',async()=>{
   const f=fixture();await f.call({type:'START',settings});f.setState('interrupted');

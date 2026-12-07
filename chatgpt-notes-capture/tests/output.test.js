@@ -54,6 +54,29 @@ test('a failed or size-mismatched write removes only its own incomplete output',
   assert.deepEqual([...files.keys()],['1.png']);
   assert.deepEqual([...files.get('1.png')],[9,8,7]);
 });
+test('failed cleanup reports the remaining incomplete file without claiming success',async()=>{
+  const {dir,files}=fixture();
+  files.set('1.png',new Uint8Array([5,4,3]));
+  const original=dir.getFileHandle;
+  dir.getFileHandle=async(name,options)=>{
+    const handle=await original(name,options);
+    if(name!=='2.png') return handle;
+    return {...handle,async createWritable(){return {
+      async write(){files.set(name,new Uint8Array([1]));throw Error('Disk full');},
+      async abort(){}
+    };}};
+  };
+  dir.removeEntry=async()=>{throw Error('Write permission revoked');};
+  await assert.rejects(api.writeFile(dir,'2.png','data:image/png;base64,YWJj'),error=>{
+    assert.match(error.message,/Disk full/);
+    assert.match(error.message,/incomplete file could not be removed/);
+    assert.match(error.message,/Write permission revoked/);
+    assert.match(error.message,/Remove it manually before retrying/);
+    return true;
+  });
+  assert.deepEqual([...files.get('1.png')],[5,4,3]);
+  assert.deepEqual([...files.get('2.png')],[1]);
+});
 test('manifest encoding preserves Unicode',()=>{
   const value=JSON.stringify({name:'جزوه'});assert.equal(Buffer.from(api.bytesFromDataUrl('data:application/json;charset=utf-8,'+encodeURIComponent(value))).toString(),value);
 });

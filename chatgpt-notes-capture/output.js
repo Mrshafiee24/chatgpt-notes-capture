@@ -84,7 +84,12 @@ globalThis.notesOutput = (() => {
       // failed or mismatched output even if a writer partially committed data:
       // a nonempty truncated PNG/PDF must not be left as a recoverable page.
       // Previously completed, unrelated files are never touched.
-      try {await dir.removeEntry(name);} catch {}
+      try {await dir.removeEntry(name);}
+      catch(cleanupError) {
+        if(cleanupError.name!=='NotFoundError') {
+          throw new Error(`Saving ${name} failed: ${error.message||error}. The incomplete file could not be removed (${cleanupError.message||cleanupError}). Remove it manually before retrying.`,{cause:error});
+        }
+      }
       throw error;
     }
   }

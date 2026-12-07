@@ -63,7 +63,10 @@ async function terminate(id, phase, message) {
   return updateJob(id, state => ({...state, phase: state.phase === "Cancelling" ? "Cancelled" : phase, message}));
 }
 function validSettings(s) {
-  return s && ["all","last"].includes(s.scope) && Number.isInteger(s.width) && s.width >= 500 && s.width <= 2200 && Number.isInteger(s.maxHeight) && s.maxHeight >= 300 && s.maxHeight <= 5000 && Number.isInteger(s.startNumber) && s.startNumber >= 1 && s.startNumber <= 999999 && typeof s.session === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(s.session);
+  return s && ["all","last"].includes(s.scope) && (!s.format || ["png","pdf","both"].includes(s.format)) && Number.isInteger(s.width) && s.width >= 500 && s.width <= 2200 && Number.isInteger(s.maxHeight) && s.maxHeight >= 300 && s.maxHeight <= 5000 && Number.isInteger(s.startNumber) && s.startNumber >= 1 && s.startNumber <= 999999 && typeof s.session === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(s.session);
+}
+function pageDetails(message,number) {
+  return {number,width:Number.isInteger(message.width)?message.width:null,height:Number.isInteger(message.height)?message.height:null,reply:Number.isInteger(message.reply)?message.reply:null,page:Number.isInteger(message.page)?message.page:null,forcedSplit:message.forcedSplit===true};
 }
 async function waitForDownload(id, jobId, timeoutMs = 120000) {
   const deadline = Date.now() + timeoutMs;
@@ -91,6 +94,7 @@ async function start(settings) {
   const padding=settings.padding??24;
   if(![0,16,24,32].includes(padding)) throw new Error("Invalid page padding");
   if(settings.segmentation && !["sections","height"].includes(settings.segmentation)) throw new Error("Invalid segmentation mode");
+  const format=settings.format||"png";
   const destination=settings.destinationId?{id:settings.destinationId}:null;
   if(destination) await notesOutput.directory(destination.id);
   const [tab] = await chrome.tabs.query({active: true, currentWindow: true});
@@ -98,11 +102,14 @@ async function start(settings) {
   const jobId = crypto.randomUUID();
   await transaction(async () => {
     if (ACTIVE.has((await readStatus()).phase)) throw new Error("A capture is already running");
-    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], completedReplies:0, message:"Starting capture"});
+    await writeStatus({jobId, tabId:tab.id, windowId:tab.windowId, url:tab.url, phase:"Preparing", count:0, nextNumber:1, session:settings.session, destinationId:destination?.id||null, settings:{scope:settings.scope,width:settings.width,maxHeight:settings.maxHeight,startNumber:1,segmentation:settings.segmentation||"sections",padding,format,reviewSections:settings.reviewSections===true,destination:destination?"chosen-folder":"chrome-downloads"}, startedAt:new Date().toISOString(), files:[], pages:[], pdfSaved:false, completedReplies:0, message:"Starting capture"});
   });
   try {
     if(destination) await notesOutput.sessionDirectory(destination.id,settings.session,true);
-    const [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:["segment.js","render.js","conversation.js","content.js"]});
+    const scripts=["segment.js","render.js","conversation.js"];
+    if(format!=="png") scripts.push("pdf.js");
+    scripts.push("content.js");
+    const [injection] = await chrome.scripting.executeScript({target:{tabId:tab.id}, files:scripts});
     if (!injection?.documentId) throw new Error("Unable to identify capture document");
     await updateJob(jobId, state => {
       if (state.phase === "Cancelling") throw new Error("Cancelled");
@@ -125,7 +132,7 @@ async function handle(message, sender) {
     if (message.type === "SHOW_OUTPUT") {
       const state=await readStatus();
       if(state.destinationId) throw new Error("Open your selected folder in File Explorer, then open the session subfolder shown in the popup.");
-      const last=state.files?.at(-1);
+      const last=state.files?.at(-1) || state.pdf;
       if(!Number.isInteger(last?.downloadId)) throw new Error("No completed Chrome download is available yet.");
       await chrome.downloads.show(last.downloadId);return {ok:true};
     }
@@ -134,7 +141,7 @@ async function handle(message, sender) {
       const state=await readStatus();
       if (!state.jobId || ACTIVE.has(state.phase)) throw new Error("Finish or cancel the current capture before exporting its manifest");
       if (!/^[A-Za-z0-9_-]{1,80}$/.test(state.session || "")) throw new Error("No valid capture session available");
-      const manifest={schemaVersion:1,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},imageCount:state.count,files:(state.files||[]).map(({downloadId,...file})=>file)};
+      const manifest={schemaVersion:2,session:state.session,startedAt:state.startedAt,finishedAt:state.updatedAt,status:state.phase,settings:state.settings,coverage:{loadedReplies:state.loadedReplies??null,selectedReplies:state.totalReplies??null,completedReplies:state.completedReplies??0,fullConversationVerified:false},pageCount:state.count,imageCount:(state.files||[]).length,files:(state.files||[]).map(({downloadId,...file})=>file),pages:state.pages||[],pdf:state.pdf?{filename:state.pdf.filename,bytes:state.pdf.bytes}:null};
       // Intentionally exclude conversation URLs, text, tab/document IDs and local absolute paths.
       const dataUrl="data:application/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(manifest,null,2));
       if(state.destinationId) {
@@ -184,6 +191,7 @@ async function handle(message, sender) {
       return {dataUrl};
     }
     case "SAVE_PNG": {
+      if(state.settings?.format==="pdf") throw new Error("PNG output is disabled for this session");
       const expected = `ChatGPT_Notes/${state.session}/${state.nextNumber}.png`;
       if (typeof message.dataUrl !== "string" || !/^data:image\/png;base64,/.test(message.dataUrl) || message.filename !== expected) throw new Error("Invalid PNG or unexpected filename");
       await updateJob(state.jobId,s=>{
@@ -201,11 +209,46 @@ async function handle(message, sender) {
           await updateJob(state.jobId,s=>({...s,downloadId}));
           item=await waitForDownload(downloadId,state.jobId);
         }
-        await updateJob(state.jobId,s=>({...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,downloadId:null,files:[...(s.files||[]),{number:s.nextNumber,filename:item.filename?.split(/[\\/]/).at(-1)||`${s.nextNumber}.png`,downloadId:downloadId??null,bytes:item.fileSize??null,width:s.settings?.width??null,height:Number.isInteger(message.height)?message.height:null,reply:Number.isInteger(message.reply)?message.reply:null,page:Number.isInteger(message.page)?message.page:null,forcedSplit:message.forcedSplit===true}],message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`}));
+        await updateJob(state.jobId,s=>{const page=pageDetails({...message,width:s.settings.width},s.nextNumber);return {...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,downloadId:null,pages:[...(s.pages||[]),page],files:[...(s.files||[]),{...page,filename:item.filename?.split(/[\\/]/).at(-1)||`${s.nextNumber}.png`,downloadId:downloadId??null,bytes:item.fileSize??null}],message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`};});
         return {ok:true,downloadId};
       } catch (error) {
         if (downloadId != null) await chrome.downloads.cancel(downloadId).catch(()=>{});
         await updateJob(state.jobId,s=>({...s,downloadPending:false,downloadId:null})).catch(()=>{});
+        throw error;
+      }
+    }
+    case "REGISTER_PAGE": {
+      if(state.settings?.format!=="pdf") throw new Error("PDF-only page registration is unavailable");
+      if(message.number!==state.nextNumber || !Number.isInteger(message.height) || message.height<1 || message.height>5000) throw new Error("Invalid PDF page registration");
+      await updateJob(state.jobId,s=>{
+        if(s.phase==="Cancelling" || s.downloadPending || s.nextNumber!==message.number) throw new Error("Page registration is no longer available");
+        return {...s,phase:"Saving",count:s.count+1,nextNumber:s.nextNumber+1,pages:[...(s.pages||[]),pageDetails({...message,width:s.settings.width},s.nextNumber)],message:`Captured PDF page ${s.count+1}`};
+      });
+      return {ok:true};
+    }
+    case "SAVE_PDF": {
+      if(!["pdf","both"].includes(state.settings?.format)) throw new Error("PDF output is disabled for this session");
+      if(typeof message.dataUrl!=="string" || !message.dataUrl.startsWith("data:application/pdf;base64,JVBERi0") || !Number.isInteger(message.pageCount) || message.pageCount!==state.count || state.count<1) throw new Error("Invalid PDF or page count mismatch");
+      await updateJob(state.jobId,s=>{
+        if(s.phase==="Cancelling" || s.downloadPending || s.pdfPending || s.pdfSaved || s.count!==message.pageCount) throw new Error("PDF save is no longer available");
+        return {...s,phase:"Saving",pdfPending:true,message:"Saving notes.pdf"};
+      });
+      let downloadId;
+      try {
+        let item;
+        if(state.destinationId) {
+          const dir=await notesOutput.sessionDirectory(state.destinationId,state.session);
+          item=await notesOutput.writeFile(dir,"notes.pdf",message.dataUrl,async()=>{await getJob(message,sender);});
+        } else {
+          downloadId=await chrome.downloads.download({url:message.dataUrl,filename:`ChatGPT_Notes/${state.session}/notes.pdf`,conflictAction:"uniquify",saveAs:false});
+          await updateJob(state.jobId,s=>({...s,downloadId}));
+          item=await waitForDownload(downloadId,state.jobId);
+        }
+        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null,pdfSaved:true,pdf:{filename:"notes.pdf",downloadId:downloadId??null,bytes:item.fileSize??null},message:"Saved notes.pdf"}));
+        return {ok:true,downloadId};
+      } catch(error) {
+        if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
+        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null})).catch(()=>{});
         throw error;
       }
     }
@@ -222,8 +265,9 @@ async function handle(message, sender) {
       const {phase,count,message:detail} = message.result || {};
       if (!["Completed","Failed","Cancelled"].includes(phase)) throw new Error("Invalid terminal phase");
       await updateJob(state.jobId,s=>{
-        const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && (s.downloadPending || count !== s.count || s.count < 1 || (s.totalReplies!=null && s.completedReplies!==s.totalReplies)) ? "Failed" : phase;
-        return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Download count mismatch" : String(detail || finalPhase)};
+        const incomplete=s.downloadPending || s.pdfPending || count!==s.count || s.count<1 || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
+        const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && incomplete ? "Failed" : phase;
+        return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Output count or PDF completion mismatch" : String(detail || finalPhase)};
       });
       return {ok:true};
     }

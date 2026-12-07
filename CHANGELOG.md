@@ -2,7 +2,10 @@
 
 ## Unreleased
 
-- No changes yet.
+- Add selectable PNG, PDF, and PNG + PDF outputs to the capture popup.
+- Generate one ordered `notes.pdf` directly from rendered page canvases using lossless RGB compression, including Persian RTL, formulas, and images as pixels.
+- Save PDFs to either the authorized output folder or Chrome downloads, report PDF completion in job status, and include page/PDF metadata in export manifests.
+- Add PDF-format and lifecycle regression tests; actual live ChatGPT PDF acceptance remains pending. No release is authorized yet.
 
 ## 1.6.3 — Repository organization and release packaging
 

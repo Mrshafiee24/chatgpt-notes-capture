@@ -15,6 +15,7 @@ Get-ChildItem .\chatgpt-notes-capture\*.js | ForEach-Object { node --check $_.Fu
 node --test .\chatgpt-notes-capture\tests\*.test.js
 python .\chatgpt-notes-capture\tests\render_fixture.py
 python .\chatgpt-notes-capture\tests\conversation_fixture.py
+python .\chatgpt-notes-capture\tests\pdf_fixture.py
 python .\scripts\package_release.py
 python .\scripts\package_release.py --check
 ```

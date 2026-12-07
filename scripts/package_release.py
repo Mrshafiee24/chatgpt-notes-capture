@@ -20,6 +20,7 @@ RUNTIME_FILES = (
     "folder.html",
     "folder.js",
     "output.js",
+    "pdf.js",
     "popup.html",
     "popup.js",
     "render.js",

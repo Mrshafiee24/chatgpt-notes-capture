@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 const statusKey = 'captureStatus';
 const prefsKey = 'capturePreferences';
-const fields = ['scope','segmentation','review','width','height','padding','folder'];
+const fields = ['scope','segmentation','review','width','height','padding','folder','format'];
 const sectionPrompt = 'Write complete academic notes in independent sections. Start each section with a level-2 Markdown heading (##). Target a rendered height of about 1150 CSS pixels at 1100 CSS pixels width, with a maximum of 1350 pixels as a layout goal, not a guarantee. Keep paragraphs short, preserve Persian RTL and English technical terms, use separate display equations, and avoid wide tables. If a section becomes long, continue under a new level-2 heading with a meaningful title. Never omit required concepts merely to meet the size target.';
 async function savePreferences() {
   if (!$('settings').checkValidity()) return;
@@ -23,7 +23,8 @@ async function refresh() {
   const {captureStatus: state} = await chrome.storage.local.get(statusKey);
   $('phase').textContent = state?.phase || 'Idle';
   $('message').textContent = state?.message || 'Open a ChatGPT conversation to begin.';
-  $('saved').textContent = state?.count ? `${state.count} image(s) saved` : '';
+  const outputFormat=state?.settings?.format||'png';
+  $('saved').textContent = state?.count ? `${state.count} page(s) captured${outputFormat==='pdf'?'':` · ${state.files?.length||0} PNG(s) saved`}${state.pdfSaved?' · PDF saved':''}` : '';
   const active=['Preparing','Capturing','Saving','Paused','Cancelling'].includes(state?.phase);
   $('startBtn').disabled = active;
   $('exportBtn').disabled = active || !state?.jobId;
@@ -47,7 +48,7 @@ $('settings').addEventListener('submit',async event => {
   }
   const session = `${folder}_${new Date().toISOString().replace(/[-:.TZ]/g,'')}_${crypto.randomUUID().slice(0,8)}`;
   $('startBtn').disabled=true;
-  try {await chrome.storage.local.set({[prefsKey]:Object.fromEntries(fields.map(id=>[id,$(id).value]))});const {captureDestination}=await chrome.storage.local.get('captureDestination');await request('START',{settings:{width,maxHeight,startNumber,padding,scope:$('scope').value,segmentation:$('segmentation').value,reviewSections:$('review').value==='on',session,destinationId:captureDestination?.id||null}});await refresh();window.close();}
+  try {await chrome.storage.local.set({[prefsKey]:Object.fromEntries(fields.map(id=>[id,$(id).value]))});const {captureDestination}=await chrome.storage.local.get('captureDestination');await request('START',{settings:{width,maxHeight,startNumber,padding,scope:$('scope').value,segmentation:$('segmentation').value,reviewSections:$('review').value==='on',format:$('format').value,session,destinationId:captureDestination?.id||null}});await refresh();window.close();}
   catch(error) {await refresh();$('message').textContent=error.message;}
 });
 $('cancelBtn').addEventListener('click',async()=>{try{await request('CANCEL');}catch(error){$('message').textContent=error.message;}});

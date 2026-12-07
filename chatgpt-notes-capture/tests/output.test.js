@@ -29,3 +29,12 @@ test('direct output rejects traversal and removes empty cancelled file',async()=
 test('manifest encoding preserves Unicode',()=>{
   const value=JSON.stringify({name:'جزوه'});assert.equal(Buffer.from(api.bytesFromDataUrl('data:application/json;charset=utf-8,'+encodeURIComponent(value))).toString(),value);
 });
+test('direct output saves PDF bytes without overwriting existing files',async()=>{
+  const {dir,files}=fixture();
+  const bytes='data:application/pdf;base64,'+Buffer.from('%PDF-1.4\n%%EOF').toString('base64');
+  const result=await api.writeFile(dir,'notes.pdf',bytes);
+  assert.equal(result.fileSize,Buffer.from('%PDF-1.4\n%%EOF').length);
+  assert.equal(Buffer.from(files.get('notes.pdf')).toString(),'%PDF-1.4\n%%EOF');
+  await assert.rejects(api.writeFile(dir,'notes.pdf',bytes),/already exists/);
+  await assert.rejects(api.writeFile(dir,'../notes.pdf',bytes),/filename/);
+});

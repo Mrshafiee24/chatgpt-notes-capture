@@ -16,4 +16,4 @@ Work on one milestone at a time. Record implemented, statically validated, funct
 
 ## 1.6.1 release gate
 
-Implementation through M5 is available in 1.6.1, including measured-page review and selection. Automated validation passed and the user reported successful practical RC1 acceptance. M6 sign-off is limited to this evidence; detailed per-case live logs and a broader browser matrix remain future validation work. Manual cut adjustment, theme conversion, PDF and ZIP export are deferred.
+Implementation through M5 is available in 1.6.1, including measured-page review and selection. Automated validation passed and the user reported successful practical RC1 acceptance. M6 sign-off is limited to this evidence; detailed per-case live logs and a broader browser matrix remain future validation work. Manual cut adjustment, theme conversion and ZIP output remain deferred. Image-only PDF output is implemented as an unreleased change awaiting live validation before publication.

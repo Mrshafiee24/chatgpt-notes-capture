@@ -5,7 +5,7 @@
 globalThis.notesOutput = (() => {
   const validSession = name => typeof name === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(name);
   const validFolderId = id => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id);
-  const validName = name => /^(?:[1-9][0-9]*\.png|capture_manifest(?:_[1-9][0-9]*)?\.json)$/.test(name);
+  const validName = name => /^(?:[1-9][0-9]*\.png|notes\.pdf|capture_manifest(?:_[1-9][0-9]*)?\.json)$/.test(name);
   function database() {
     return new Promise((resolve,reject)=>{
       const request=indexedDB.open('notesCaptureOutput',1);
@@ -53,6 +53,7 @@ globalThis.notesOutput = (() => {
     if(comma<0) throw new Error('Invalid data URL');
     const header=url.slice(0,comma),data=url.slice(comma+1);
     if(header==='data:image/png;base64') return Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+    if(header==='data:application/pdf;base64') return Uint8Array.from(atob(data),c=>c.charCodeAt(0));
     if(header==='data:application/json;charset=utf-8') return new TextEncoder().encode(decodeURIComponent(data));
     throw new Error('Unsupported output format');
   }

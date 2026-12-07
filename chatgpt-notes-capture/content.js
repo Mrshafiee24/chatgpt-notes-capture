@@ -66,7 +66,7 @@
     await image.decode();
     return image;
   }
-  async function captureReply(source, settings, sequence, setProgress, verifySource, replyNumber) {
+  async function captureReply(source, settings, sequence, setProgress, verifySource, replyNumber, pdfWriter) {
     const viewportW = window.innerWidth;
     const viewportH = window.innerHeight;
     const dpr = window.devicePixelRatio;
@@ -148,10 +148,15 @@
           ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY+padding,settings.width,part.height);
         }
         await waitVisible();
-        const png = canvas.toDataURL('image/png');
         const pageHeight = canvas.height;
+        if (pdfWriter) await pdfWriter.addCanvas(canvas);
+        const png = settings.format==='pdf' ? null : canvas.toDataURL('image/png');
         canvas.width = canvas.height = 0;
-        await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
+        if (png) {
+          await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
+        } else {
+          await rpc('REGISTER_PAGE', {number:sequence,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});
+        }
         results.push({number: sequence, height: pageHeight, forcedSplit: plan.forced});
         sequence += 1;
         await setProgress(sequence - settings.startNumber, plan.forced);
@@ -177,6 +182,8 @@
     finally {panel.remove();content.style.transform='none';}
   }
   async function run(settings) {
+    const format=settings.format||'png';
+    const pdfWriter=format==='png'?null:new notesPdf.Writer();
     const {snapshot:selected,loaded} = await notesConversation.prepare(settings.scope,()=>{if(cancelled) throw new Error('Cancelled');});
     const verify = () => notesConversation.assertUnchanged(selected,settings.scope);
     let number = settings.startNumber;
@@ -187,12 +194,16 @@
       verify();
       const result = await captureReply(selected[i].content, settings, number, async (count, forced) => {
         if (forced) forcedSplits++;
-        await rpc('SET_STATUS', {status:{phase:'Saving', count, message:`Saved ${count} image(s); reply ${i+1}/${selected.length}`}});
-      },verify,i+1);
+        await rpc('SET_STATUS', {status:{phase:'Saving', count, message:`${format==='pdf'?'Captured':'Saved'} ${count} page(s); reply ${i+1}/${selected.length}`}});
+      },verify,i+1,pdfWriter);
       number = result.sequence;
       await rpc('SET_STATUS',{status:{phase:'Capturing',completedReplies:i+1,message:`Finished reply ${i+1}/${selected.length}`}});
     }
     verify();
+    if(pdfWriter) {
+      await rpc('SET_STATUS',{status:{phase:'Saving',message:`Building PDF (${number-settings.startNumber} pages)`}});
+      await rpc('SAVE_PDF',{dataUrl:pdfWriter.toDataUrl(),pageCount:number-settings.startNumber});
+    }
     return {count:number-settings.startNumber, forcedSplits, replies:selected.length,loaded};
   }
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
@@ -207,7 +218,7 @@
     running = true;cancelled = false;jobId = message.jobId;
     sendResponse({ok:true});
     run(settings).then(async result => {
-      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies}/${result.loaded} loaded replies; ${result.count} PNGs; ${result.forcedSplits} forced splits. Full conversation coverage unknown.`}});
+      await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Completed',count:result.count,message:`${result.replies}/${result.loaded} loaded replies; ${result.count} pages; ${settings.format==='pdf'?'PDF':settings.format==='both'?'PNG + PDF':'PNG'} output; ${result.forcedSplits} forced splits. Full conversation coverage unknown.`}});
     }).catch(async error => {
       await rpc('JOB_FINISHED', {result:{phase:cancelled?'Cancelled':'Failed',message:String(error.message || error)}}).catch(()=>{});
     }).finally(() => {running=false;jobId=null;});

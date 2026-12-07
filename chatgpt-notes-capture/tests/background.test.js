@@ -106,3 +106,37 @@ test('invalid numbering and padding are rejected',async()=>{
   const f=fixture();assert.match((await f.call({type:'START',settings:{...settings,startNumber:2}})).error,/start at 1/);
   assert.match((await f.call({type:'START',settings:{...settings,padding:99}})).error,/padding/);
 });
+test('PDF-only capture registers ordered pages and saves one PDF before completion',async()=>{
+  const f=fixture();
+  await f.call({type:'START',settings:{...settings,format:'pdf'}});
+  assert.match((await f.save()).error,/disabled/);
+  assert.equal((await f.job('REGISTER_PAGE',{number:1,height:1200,reply:1,page:2})).ok,true);
+  assert.equal((await f.job('REGISTER_PAGE',{number:1,height:900})).error.includes('Invalid'),true);
+  assert.equal((await f.job('REGISTER_PAGE',{number:2,height:1100,reply:1,page:4})).ok,true);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:2}});
+  assert.equal(f.status().phase,'Failed');
+  const g=fixture();
+  await g.call({type:'START',settings:{...settings,format:'pdf'}});
+  await g.job('REGISTER_PAGE',{number:1,height:1200,reply:1,page:2});
+  await g.job('REGISTER_PAGE',{number:2,height:900,reply:1,page:4});
+  assert.match((await g.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:1})).error,/mismatch/);
+  assert.equal((await g.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:2})).ok,true);
+  await g.job('JOB_FINISHED',{result:{phase:'Completed',count:2}});
+  assert.equal(g.status().phase,'Completed');
+  assert.equal(g.status().files.length,0);
+  assert.equal(g.status().pages.length,2);
+  assert.equal(g.status().pdfSaved,true);
+  assert.match(g.requests[0].filename,/notes\.pdf$/);
+});
+
+test('combined output requires PDF in addition to saved PNGs',async()=>{
+  const f=fixture();await f.call({type:'START',settings:{...settings,format:'both'}});
+  await f.save();
+  assert.equal(f.status().count,1);
+  assert.equal(f.status().files.length,1);
+  await f.job('SAVE_PDF',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:1});
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.status().phase,'Completed');
+  assert.equal(f.status().pdfSaved,true);
+  assert.equal(f.requests.length,2);
+});

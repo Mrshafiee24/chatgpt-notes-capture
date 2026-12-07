@@ -59,6 +59,7 @@ def build_page(browser, *, scale=1):
       window.savedPngs=[]; window.savedPdf=null; window.savedPdfParts=[]; window.savedMarkdown=null; window.finished=null;
       window.captureScreens=0; window.pauses=0;window.states=[];
       window.mockCancel=false;window.failPdf=false;
+      window.revokeFinalPdf=false;window.permissionChecks=0;window.pdfSaveAttempts=0;
       window.chrome={runtime:{
         onMessage:{addListener(callback){window.captureListener=callback;}},
         async sendMessage(message){
@@ -82,8 +83,24 @@ def build_page(browser, *, scale=1):
             (window.pagesOnly??=[]).push(message);return {ok:true};
           }
           if(message.type==='SAVE_PDF'){
+            window.pdfSaveAttempts++;
+            if(window.revokeFinalPdf && window.pdfSaveAttempts===1){
+              window.pendingPdf=message.dataUrl;
+              window.screensAtPermissionFailure=window.captureScreens;
+              return {error:'Folder permission is missing',code:'FOLDER_PERMISSION_REQUIRED'};
+            }
+            if(window.revokeFinalPdf && (window.pendingPdf!==message.dataUrl || window.captureScreens!==window.screensAtPermissionFailure))
+              throw new Error('Pending PDF was regenerated or another screenshot was taken');
             if(window.failPdf) return {error:'Simulated PDF write failure'};
             window.savedPdf=message;return {ok:true};
+          }
+          if(message.type==='WAIT_FOLDER_ACCESS'){
+            window.permissionChecks++;
+            if(window.cancelDuringPermissionWait) {
+              window.captureListener({type:'CANCEL_CAPTURE',jobId:'e2e'},null,()=>{});
+              return {ready:false};
+            }
+            return {ready:window.permissionChecks>=2};
           }
           if(message.type==='SAVE_PDF_PART'){
             if(window.failPdf) return {error:'Simulated PDF volume write failure'};
@@ -168,6 +185,25 @@ if __name__ == '__main__':
             failed=run_capture(page,'both',fail_pdf=True)
             assert failed['result']['phase']=='Failed' and len(failed['pngs'])>=3 and failed['pdf'] is None,failed['result']
             print('E2E PDF write failure preserves saved PNGs')
+            page.close()
+
+            page=build_page(browser)
+            page.evaluate("window.revokeFinalPdf=true")
+            recovered=run_capture(page,'pdf')
+            assert recovered['result']['phase']=='Completed',recovered['result']
+            assert recovered['pdf'] and not recovered['pngs'] and len(recovered['pagesOnly'])>=3
+            assert page.evaluate('window.permissionChecks')==2
+            assert page.evaluate('window.pdfSaveAttempts')==2
+            assert page.evaluate('window.savedPdf.dataUrl===window.pendingPdf')
+            print('E2E final PDF permission renewal retries identical encoded bytes without another screenshot')
+            page.close()
+
+            page=build_page(browser)
+            page.evaluate("window.revokeFinalPdf=true;window.cancelDuringPermissionWait=true")
+            cancelled_wait=run_capture(page,'pdf')
+            assert cancelled_wait['result']['phase']=='Cancelled',cancelled_wait['result']
+            assert cancelled_wait['pdf'] is None and page.evaluate('window.pdfSaveAttempts')==1
+            print('E2E cancellation while awaiting folder permission does not save or recapture')
             page.close()
 
             page=build_page(browser)

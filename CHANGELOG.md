@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Retain pending PNG/PDF/PDF-volume/Markdown data when Chrome revokes a selected folder's write grant during saving. Show an action badge and allow same-folder authorization inside the active popup, retry the identical payload without recapturing, and keep destination switching locked. Preserve cancellation and inactivity watchdog behavior. Disable the saved-file shortcut when no file has actually been saved.
+
 - Prevent false capture overflow failures from fully CSS-clipped accessibility duplicates (including KaTeX MathML), preserve visible formulas, allow inline prose wrapping and distinguish out-of-bounds geometry from nested horizontal clipping in diagnostics.
 
 - Report a clear manual cleanup action when an interrupted direct write leaves a nonempty file that Chrome will not allow the extension to remove. Add Node coverage for permission revocation between `START` and writing a page, all five destination-locked capture phases, and an unremovable partial file. Extend the real Edge OPFS regression to inject a partial committed write, confirm rollback preserves prior output, and verify PNG/PDF/Markdown bytes exactly; OS-folder selection in the floating toolbar popup remains unverified.

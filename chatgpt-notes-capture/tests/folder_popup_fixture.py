@@ -182,6 +182,26 @@ CHECKS = r"""async () => {
   document.querySelector('#useDownloadsBtn').click();
   await wait();
   if(!window.__storage.captureDestination) throw Error('Destination changed during capture');
+  permission='prompt';
+  window.__storage.captureStatus={phase:'Saving',destinationId:chosen.id,folderAccessRequired:true};
+  await refresh();
+  if(document.querySelector('#allowFolderBtn').hidden || document.querySelector('#allowFolderBtn').disabled ||
+     !document.querySelector('#chooseFolderBtn').disabled || !document.querySelector('#useDownloadsBtn').disabled)
+    throw Error('Pending save must permit renewal of only the existing destination');
+  document.querySelector('#allowFolderBtn').click();
+  await wait();
+  if(requestCalls!==3 || permission!=='granted' || window.__storage.captureDestination.id!==chosen.id)
+    throw Error('Active save permission renewal failed');
+  if(!document.querySelector('#allowFolderBtn').hidden)
+    throw Error('Granted folder still asks for permission');
+  window.__storage.captureStatus={phase:'Failed',count:70,settings:{format:'pdf'},pdfSaved:false};
+  await refresh();
+  if(!document.querySelector('#showOutputBtn').disabled)
+    throw Error('Captured but unsaved PDF exposed as a saved file');
+  window.__storage.captureStatus={phase:'Failed',count:70,settings:{format:'pdf'},pdfSaved:false,pdfParts:[{part:1}]};
+  await refresh();
+  if(document.querySelector('#showOutputBtn').disabled)
+    throw Error('Previously saved PDF volume is not accessible');
   window.__storage.captureStatus={phase:'Idle'};
   await refresh();
   document.querySelector('#useDownloadsBtn').click();
@@ -203,7 +223,7 @@ with sync_playwright() as pw:
         page.goto((ROOT / "popup.html").as_uri())
         checks = page.evaluate(CHECKS)
         assert checks["pickerCalls"] == 6, checks
-        assert checks["requestCalls"] == 2, checks
+        assert checks["requestCalls"] == 3, checks
         assert checks["switchedToDownloads"] and not checks["openedFolderTab"], checks
         print("Chrome mocked popup folder workflow passed:", checks)
 

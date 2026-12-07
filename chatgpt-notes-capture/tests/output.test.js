@@ -6,6 +6,27 @@ const path=require('node:path');
 const context={atob,TextEncoder};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../output.js'),'utf8'),context);
 const api=context.notesOutput;
+test('directory distinguishes a renewable write grant from a missing saved handle',async()=>{
+  const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  let permission='prompt',handle={kind:'directory',async queryPermission(){return permission;}};
+  const db={
+    transaction(){
+      const tx={objectStore(){return {get(){const request={result:handle};queueMicrotask(()=>tx.oncomplete());return request;}};}};
+      return tx;
+    },close(){}
+  };
+  context.indexedDB={open(){const request={result:db};queueMicrotask(()=>request.onsuccess());return request;}};
+  try {
+    for(const value of ['prompt','denied']) {
+      permission=value;
+      await assert.rejects(api.directory(id),error=>error.code==='FOLDER_PERMISSION_REQUIRED');
+    }
+    permission='granted';
+    assert.equal(await api.directory(id),handle);
+    handle=null;
+    await assert.rejects(api.directory(id),error=>!error.code && /reference is missing/.test(error.message));
+  } finally {delete context.indexedDB;}
+});
 function fixture(){
   const files=new Map();
   const missing=()=>Object.assign(new Error('Missing'),{name:'NotFoundError'});

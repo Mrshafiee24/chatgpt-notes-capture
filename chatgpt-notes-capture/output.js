@@ -31,7 +31,12 @@ globalThis.notesOutput = (() => {
   async function directory(id) {
     if(!validFolderId(id)) throw new Error('Invalid destination. Choose a folder again.');
     const handle=await access('readonly',store=>store.get(id));
-    if(!handle || await handle.queryPermission({mode:'readwrite'})!=='granted') throw new Error('Folder permission is missing. Choose or authorize the folder again.');
+    if(!handle) throw new Error('Saved folder reference is missing. Choose the folder again.');
+    if(await handle.queryPermission({mode:'readwrite'})!=='granted') {
+      const error=new Error('Folder permission is missing. Open the extension and allow folder access again.');
+      error.code='FOLDER_PERMISSION_REQUIRED';
+      throw error;
+    }
     return handle;
   }
   async function lookup(id) {

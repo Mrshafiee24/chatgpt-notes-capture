@@ -13,10 +13,14 @@ let selectedHandle=null;
 let selectedFolderId=null;
 let folderRefreshToken=0;
 let destinationLoaded=false;
+let awaitingFolderId=null;
+function canRenewActiveFolder() {
+  return Boolean(awaitingFolderId && awaitingFolderId===selectedFolderId);
+}
 function updateFolderControls() {
   const locked=captureActive || captureStarting || folderBusy || !destinationLoaded;
   $('chooseFolderBtn').disabled=locked;
-  $('allowFolderBtn').disabled=locked;
+  $('allowFolderBtn').disabled=captureStarting || folderBusy || !destinationLoaded || (captureActive && !canRenewActiveFolder());
   $('useDownloadsBtn').disabled=locked;
 }
 async function ensureNoActiveCapture() {
@@ -61,6 +65,7 @@ async function refreshDestination() {
   };
   $('destinationLabel').textContent=captureDestination?.id?(details[permission]||`Selected folder: ${name} · Access unavailable`):'Chrome downloads / ChatGPT_Notes';
   $('allowFolderBtn').hidden=!(captureDestination?.id && handle && (permission==='prompt'||permission==='denied'));
+  $('allowFolderBtn').textContent=canRenewActiveFolder()?'Allow access and resume saving':'Allow folder access';
   $('useDownloadsBtn').hidden=!captureDestination?.id;
   $('startBtn').disabled=captureActive || captureStarting || folderBusy || Boolean(captureDestination?.id && permission!=='granted');
   updateFolderControls();
@@ -89,9 +94,10 @@ async function refresh() {
   $('saved').textContent = state?.count ? `${state.count} page(s) captured${outputFormat==='pdf'?'':` · ${state.files?.length||0} PNG(s) saved`}${volumeCount?` · ${volumeCount} PDF volume(s)${state.pdfSaved?' saved':' saved so far'}`:state.pdfSaved?' · PDF saved':''}${state.mdSaved?' · Markdown saved':''}` : '';
   const active=activePhases.has(state?.phase);
   captureActive=active;
+  awaitingFolderId=active && state.folderAccessRequired && state.phase!=='Cancelling'?state.destinationId:null;
   $('startBtn').disabled = active;
   $('exportBtn').disabled = active || !state?.jobId;
-  $('showOutputBtn').disabled=active || !state?.count;
+  $('showOutputBtn').disabled=active || !(state?.files?.length || state?.pdfSaved || state?.pdfParts?.length || state?.mdSaved);
   await refreshDestination();
   $('outputSession').textContent=state?.session?`Last session: ${state.session}`:'';
   $('progress').max=state?.totalReplies||1;
@@ -185,18 +191,19 @@ $('chooseFolderBtn').addEventListener('click',async()=>{
   }
 });
 $('allowFolderBtn').addEventListener('click',async()=>{
-  if(folderBusy || captureActive || captureStarting || !destinationLoaded || !selectedHandle) return;
+  if(folderBusy || (captureActive && !canRenewActiveFolder()) || captureStarting || !destinationLoaded || !selectedHandle) return;
   // requestPermission must be the first awaited action after the user click.
   const handle=selectedHandle,id=selectedFolderId;
+  const resuming=canRenewActiveFolder();
   folderBusy=true;
   updateFolderControls();
   try {
     const permission=await handle.requestPermission({mode:'readwrite'});
-    await ensureNoActiveCapture();
+    if(!resuming) await ensureNoActiveCapture();
     const current=(await chrome.storage.local.get(destinationKey))[destinationKey];
     if(current?.id!==id) throw new Error('The selected destination changed. Check the folder again.');
     if(permission!=='granted') throw new Error('Chrome did not grant write access. Check folder permissions or choose the folder again.');
-    $('message').textContent='Folder access granted. The selected folder will be reused.';
+    $('message').textContent=resuming?'Folder access granted. Keep this popup open until the pending file is saved.':'Folder access granted. The selected folder will be reused.';
   } catch(error) {$('message').textContent=error.message;}
   finally {folderBusy=false;await refreshDestination().catch(error=>{$('message').textContent=error.message;});}
 });

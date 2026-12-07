@@ -17,6 +17,7 @@ function fixture() {
   let downloadCalls = 0,wrongSize=false,failDestinationStorage=false,directoryHook=async()=>{},sessionHook=async()=>{};
   let activated, focusChanged, alarmListener, startupListener, installedListener, captureHook=()=>{};
   const requests=[];
+  const badges=[];
   const opened=[],shown=[],directFiles=new Map();
   const notesOutput={
     validSession:value=>/^[A-Za-z0-9_-]{1,80}$/.test(value),
@@ -35,6 +36,7 @@ function fixture() {
   };
   const event = () => ({addListener(){}});
   const chrome = {
+    action:{async setBadgeText({text}){badges.push(text);}},
     runtime:{id:'ext',getURL:path=>`chrome-extension://ext/${path}`,onMessage:{addListener(fn){listener=fn;}},onStartup:{addListener(fn){startupListener=fn;}},onInstalled:{addListener(fn){installedListener=fn;}}},
     alarms:{async create(){},onAlarm:{addListener(fn){alarmListener=fn;}}},
     storage:{local:{async get(key){return {[key]:structuredClone(storage[key])};},async set(value){if(failDestinationStorage && Object.hasOwn(value,'captureDestination')) throw Error('Simulated Chrome storage error');Object.assign(storage,structuredClone(value));},async remove(key){if(failDestinationStorage && key==='captureDestination') throw Error('Simulated Chrome storage error');delete storage[key];}}},
@@ -55,7 +57,7 @@ function fixture() {
   const status=()=>storage.captureStatus;
   const job=(type,extra={},from=sender)=>call({type,jobId:status().jobId,...extra},from);
   const save=()=>job('SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png'});
-  return {call,status,directFiles,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setSessionHook:fn=>sessionHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
+  return {call,status,directFiles,history:()=>storage.captureHistory,configuredDestination:()=>storage.captureDestination,opened,shown,job,save,boot,sender,requests,badges,removed:()=>removed(1),startup:()=>startupListener(),installed:()=>installedListener(),alarm:()=>alarmListener({name:'notesCaptureStallCheck'}),age:ms=>{storage.captureStatus.updatedAt=new Date(Date.now()-ms).toISOString();},setState:v=>state=v,setFocus:v=>focused=v,setAck:v=>ack=v,setWrongSize:value=>wrongSize=value,downloadCalls:()=>downloadCalls,setCaptureHook:fn=>captureHook=fn,setDirectoryHook:fn=>directoryHook=fn,setSessionHook:fn=>sessionHook=fn,setFailDestinationStorage:v=>failDestinationStorage=v,switchAwayAndBack:()=>{activated({tabId:99,windowId:2});activated({tabId:1,windowId:2});},focusAwayAndBack:()=>{focusChanged(-1);focusChanged(2);}};
 }
 test('completed download is counted and survives worker restart',async()=>{
   const f=fixture();assert.equal((await f.call({type:'START',settings})).ok,true);
@@ -186,6 +188,76 @@ test('changing destination is blocked in every active phase and preserves its se
     assert.match((await f.call({type:'SET_DESTINATION',expectedId:id,destination:null})).error,/active capture/);
     assert.equal(f.configuredDestination().id,id,phase);
   }
+});
+test('a 70-page PDF survives revoked permission at the final save and a worker restart',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const denied=()=>Object.assign(new Error('Folder permission is missing'),{code:'FOLDER_PERMISSION_REQUIRED'});
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  assert.equal((await f.call({type:'START',settings:{...settings,format:'pdf',destinationId:id}})).ok,true);
+  for(let n=1;n<=70;n++) assert.equal((await f.job('REGISTER_PAGE',{number:n,height:350})).ok,true);
+  const payload={dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',pageCount:70};
+  f.setSessionHook(async()=>{throw denied();});
+  f.setDirectoryHook(async()=>{throw denied();});
+  assert.equal((await f.job('SAVE_PDF',payload)).code,'FOLDER_PERMISSION_REQUIRED');
+  assert.equal(f.status().phase,'Saving');
+  assert.equal(f.status().folderAccessRequired,true);
+  assert.equal(f.badges.at(-1),'!');
+  assert.equal(f.status().count,70);
+  assert.equal(f.status().pdfPending,false);
+  assert.equal(f.status().pdfSaved,false);
+  assert.equal(f.directFiles.size,0);
+  assert.match((await f.call({type:'SET_DESTINATION',expectedId:id,destination:null})).error,/active capture/);
+  f.boot();
+  f.age(16*60*1000);
+  assert.equal((await f.job('WAIT_FOLDER_ACCESS')).ready,false);
+  assert.ok(Date.now()-Date.parse(f.status().updatedAt)<5000,'waiting job did not refresh its heartbeat');
+  assert.equal(f.status().folderAccessRequired,true);
+  assert.match((await f.job('WAIT_FOLDER_ACCESS',{}, {...f.sender,documentId:'other'})).error,/unauthorized/);
+  f.setDirectoryHook(async()=>{});
+  f.setSessionHook(async()=>{});
+  assert.equal((await f.job('WAIT_FOLDER_ACCESS')).ready,true);
+  assert.equal(f.badges.at(-1),'!','badge disappeared before the pending output was saved');
+  assert.equal((await f.job('SAVE_PDF',payload)).ok,true);
+  assert.equal(f.directFiles.get('notes.pdf'),payload.dataUrl);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:70}});
+  assert.equal(f.status().phase,'Completed');
+  assert.equal(f.status().count,70);
+  assert.equal(f.status().folderAccessRequired,false);
+  assert.equal(f.badges.at(-1),'');
+  assert.equal(f.requests.length,0);
+});
+test('permission retry covers PNG, PDF volumes and Markdown without duplicate output; cancellation remains available',async()=>{
+  const f=fixture(),id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const denied=()=>Object.assign(new Error('Folder permission is missing'),{code:'FOLDER_PERMISSION_REQUIRED'});
+  await f.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  await f.call({type:'START',settings:{...settings,format:'both',structured:'markdown',destinationId:id}});
+  const operations=[
+    ['SAVE_PNG',{dataUrl:'data:image/png;base64,YWJj',filename:'ChatGPT_Notes/test/1.png',height:350}],
+    ['SAVE_PDF_PART',{dataUrl:'data:application/pdf;base64,JVBERi0xLjQ=',part:1,firstPage:1,lastPage:1,final:true}],
+    ['SAVE_MARKDOWN',{content:'## Notes',hasExternalAssets:false}]
+  ];
+  for(const [type,payload] of operations) {
+    f.setSessionHook(async()=>{throw denied();});
+    assert.equal((await f.job(type,payload)).code,'FOLDER_PERMISSION_REQUIRED',type);
+    assert.equal(f.status().folderAccessRequired,true);
+    f.setSessionHook(async()=>{});
+    assert.equal((await f.job('WAIT_FOLDER_ACCESS')).ready,true);
+    assert.equal((await f.job(type,payload)).ok,true);
+  }
+  assert.deepEqual([...f.directFiles.keys()],['1.png','notes_part_001.pdf','notes.md']);
+  await f.job('JOB_FINISHED',{result:{phase:'Completed',count:1}});
+  assert.equal(f.status().phase,'Completed');
+  assert.equal(f.requests.length,0);
+  const g=fixture();
+  await g.call({type:'SET_DESTINATION',expectedId:null,destination:{id,name:'Test output'}});
+  await g.call({type:'START',settings:{...settings,destinationId:id}});
+  g.setSessionHook(async()=>{throw denied();});
+  assert.equal((await g.save()).code,'FOLDER_PERMISSION_REQUIRED');
+  assert.equal((await g.call({type:'CANCEL'})).ok,true);
+  assert.match((await g.job('WAIT_FOLDER_ACCESS')).error,/Cancelled/);
+  await g.job('JOB_FINISHED',{result:{phase:'Cancelled'}});
+  assert.equal(g.status().phase,'Cancelled');
+  assert.equal(g.status().folderAccessRequired,false);
 });
 test('interrupted download is never counted or reported completed',async()=>{
   const f=fixture();await f.call({type:'START',settings});f.setState('interrupted');

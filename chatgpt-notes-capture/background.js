@@ -18,6 +18,7 @@ chrome.windows.onFocusChanged?.addListener(()=>{visibilityEpoch++;});
 const allowed = url => /^https:\/\/chatgpt\.com\//i.test(url || "");
 const errorText = error => String(error.message || error);
 let queue = Promise.resolve();
+let permissionBadge;
 // Serialize short storage transactions, never long captures or downloads.
 function transaction(fn) {
   const task = queue.then(fn);
@@ -27,6 +28,11 @@ function transaction(fn) {
 async function readStatus() { return (await chrome.storage.local.get(STATUS_KEY))[STATUS_KEY] || {}; }
 async function writeStatus(state) {
   await chrome.storage.local.set({[STATUS_KEY]: {...state, updatedAt: new Date().toISOString()}});
+  const needsAccess=ACTIVE.has(state.phase) && state.phase!=='Cancelling' && state.folderAccessRequired===true;
+  if(needsAccess!==permissionBadge) {
+    permissionBadge=needsAccess;
+    try {await chrome.action?.setBadgeText({text:needsAccess?'!':''});} catch { /* Status is still available in the popup. */ }
+  }
 }
 async function rememberSession(state) {
   if(!state?.jobId || !["Completed","Failed","Cancelled"].includes(state.phase)) return;
@@ -77,9 +83,34 @@ async function checkReady(state) {
   return {ready:true};
 }
 async function terminate(id, phase, message) {
-  const updated=await updateJob(id, state => ({...state, phase: state.phase === "Cancelling" ? "Cancelled" : phase, message}));
+  const updated=await updateJob(id, state => ({...state,folderAccessRequired:false, phase: state.phase === "Cancelling" ? "Cancelled" : phase, message}));
   await rememberSession(updated).catch(()=>{});
   return updated;
+}
+// A transient/revoked grant must not discard an already encoded PDF or PNG.
+// The content script retains exactly the pending payload until the same
+// destination is authorized. Do not retry an uncertain/partially committed
+// write (including a failed cleanup), or silently switch destinations.
+async function saveFailure(state,error,pendingKey) {
+  let recoverable=state.destinationId && error.code==='FOLDER_PERMISSION_REQUIRED';
+  if(state.destinationId && error.name==='NotAllowedError') {
+    try {await notesOutput.directory(state.destinationId);}
+    catch(checkError) {recoverable=checkError.code==='FOLDER_PERMISSION_REQUIRED';}
+  }
+  const updated=await updateJob(state.jobId,s=>({
+    ...s,[pendingKey]:false,downloadId:null,folderAccessRequired:false,
+    ...(recoverable && s.phase!=='Cancelling'?{
+      phase:'Saving',folderAccessRequired:true,
+      message:'Saving paused: open the extension and allow folder access. Keep the ChatGPT tab open; your pending output is retained.'
+    }:{})
+  })).catch(()=>null);
+  if(recoverable && updated?.folderAccessRequired && updated.phase!=='Cancelling') {
+    const retry=new Error(errorText(error));
+    retry.code='FOLDER_PERMISSION_REQUIRED';
+    throw retry;
+  }
+  if(error.code==='FOLDER_PERMISSION_REQUIRED') throw new Error(errorText(error),{cause:error});
+  throw error;
 }
 async function checkStalledJob(now = Date.now()) {
   const state=await readStatus();
@@ -96,8 +127,8 @@ async function checkStalledJob(now = Date.now()) {
     // to Failed/Cancelled. Never cancel a transfer on an initial stale read.
     interruptedDownloadId=current.downloadId;
     return {...current,phase:current.phase==="Cancelling"?"Cancelled":"Failed",
-      downloadPending:false,pdfPending:false,downloadId:null,
-      message:current.phase==="Cancelling"?'Capture cancellation timed out':'Capture stalled or its Chrome worker was interrupted; completed PNGs remain available for recovery'};
+      downloadPending:false,pdfPending:false,mdPending:false,folderAccessRequired:false,downloadId:null,
+      message:current.phase==="Cancelling"?'Capture cancellation timed out':current.folderAccessRequired?'Waiting for folder access was interrupted or inactive for 15 minutes. Previously saved files remain available.':'Capture stalled or its Chrome worker was interrupted; completed PNGs remain available for recovery'};
   }).catch(()=>null);
   if(ended && !ACTIVE.has(ended.phase)) {
     if(Number.isInteger(interruptedDownloadId)) await chrome.downloads.cancel(interruptedDownloadId).catch(()=>{});
@@ -285,6 +316,27 @@ async function handle(message, sender) {
   }
   const state = await getJob(message,sender,message.type === "JOB_FINISHED");
   switch (message.type) {
+    case "WAIT_FOLDER_ACCESS": {
+      if(!state.destinationId || !state.folderAccessRequired) throw new Error("No pending folder authorization");
+      try {await notesOutput.directory(state.destinationId);}
+      catch(error) {
+        if(error.code==='FOLDER_PERMISSION_REQUIRED') {
+          // A live waiting content script is not an abandoned job. Refresh
+          // its watchdog heartbeat occasionally, not on every permission poll.
+          if(Date.now()-Date.parse(state.updatedAt)>30000) await updateJob(state.jobId,s=>{
+            if(s.phase==='Cancelling' || !s.folderAccessRequired) throw new Error('Folder authorization is no longer pending');
+            return {...s};
+          });
+          return {ready:false};
+        }
+        throw error;
+      }
+      await updateJob(state.jobId,s=>{
+        if(s.phase==='Cancelling' || !s.folderAccessRequired) throw new Error('Folder authorization is no longer pending');
+        return {...s,message:'Folder access restored; retrying the pending save. Keep the popup open until the file is saved.'};
+      });
+      return {ready:true};
+    }
     case "WAIT_VISIBLE": {
       if(message.hidden === true) return markPaused(state);
       return checkReady(state);
@@ -322,12 +374,11 @@ async function handle(message, sender) {
           await updateJob(state.jobId,s=>({...s,downloadId}));
           item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(message.dataUrl));
         }
-        await updateJob(state.jobId,s=>{const page=pageDetails({...message,width:s.settings.width},s.nextNumber);return {...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,downloadId:null,pages:[...(s.pages||[]),page],files:[...(s.files||[]),{...page,filename:item.filename?.split(/[\\/]/).at(-1)||`${s.nextNumber}.png`,downloadId:downloadId??null,bytes:item.fileSize??null}],message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`};});
+        await updateJob(state.jobId,s=>{const page=pageDetails({...message,width:s.settings.width},s.nextNumber);return {...s,count:s.count+1,nextNumber:s.nextNumber+1,downloadPending:false,folderAccessRequired:false,downloadId:null,pages:[...(s.pages||[]),page],files:[...(s.files||[]),{...page,filename:item.filename?.split(/[\\/]/).at(-1)||`${s.nextNumber}.png`,downloadId:downloadId??null,bytes:item.fileSize??null}],message:s.phase === "Cancelling" ? "Cancelling capture" : `Saved ${s.count+1} image(s)`};});
         return {ok:true,downloadId};
       } catch (error) {
         if (downloadId != null) await chrome.downloads.cancel(downloadId).catch(()=>{});
-        await updateJob(state.jobId,s=>({...s,downloadPending:false,downloadId:null})).catch(()=>{});
-        throw error;
+        return saveFailure(state,error,'downloadPending');
       }
     }
     case "REGISTER_PAGE": {
@@ -357,12 +408,11 @@ async function handle(message, sender) {
           await updateJob(state.jobId,s=>({...s,downloadId}));
           item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(message.dataUrl));
         }
-        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null,pdfSaved:true,pdf:{filename:"notes.pdf",downloadId:downloadId??null,bytes:item.fileSize??null},message:"Saved notes.pdf"}));
+        await updateJob(state.jobId,s=>({...s,pdfPending:false,folderAccessRequired:false,downloadId:null,pdfSaved:true,pdf:{filename:"notes.pdf",downloadId:downloadId??null,bytes:item.fileSize??null},message:"Saved notes.pdf"}));
         return {ok:true,downloadId};
       } catch(error) {
         if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
-        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null})).catch(()=>{});
-        throw error;
+        return saveFailure(state,error,'pdfPending');
       }
     }
     case "SAVE_PDF_PART": {
@@ -389,14 +439,13 @@ async function handle(message, sender) {
           await updateJob(state.jobId,s=>({...s,downloadId}));
           item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(message.dataUrl));
         }
-        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null,pdfSaved:final,
+        await updateJob(state.jobId,s=>({...s,pdfPending:false,folderAccessRequired:false,downloadId:null,pdfSaved:final,
           pdfParts:[...(s.pdfParts||[]),{part,firstPage,lastPage,filename:name,downloadId:downloadId??null,bytes:item.fileSize??null}],
           message:final?`Saved ${part} PDF volume(s), ${lastPage} pages`:`Saved ${name}; continuing capture` }));
         return {ok:true,downloadId};
       } catch(error) {
         if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
-        await updateJob(state.jobId,s=>({...s,pdfPending:false,downloadId:null})).catch(()=>{});
-        throw error;
+        return saveFailure(state,error,'pdfPending');
       }
     }
     case "SAVE_MARKDOWN": {
@@ -419,12 +468,11 @@ async function handle(message, sender) {
           await updateJob(state.jobId,s=>({...s,downloadId}));
           item=await waitForDownload(downloadId,state.jobId,120000,expectedByteCount(url));
         }
-        await updateJob(state.jobId,s=>({...s,mdPending:false,downloadId:null,mdSaved:true,markdown:{filename:"notes.md",downloadId:downloadId??null,bytes:item.fileSize??null,hasExternalAssets:message.hasExternalAssets},message:"Saved notes.md"}));
+        await updateJob(state.jobId,s=>({...s,mdPending:false,folderAccessRequired:false,downloadId:null,mdSaved:true,markdown:{filename:"notes.md",downloadId:downloadId??null,bytes:item.fileSize??null,hasExternalAssets:message.hasExternalAssets},message:"Saved notes.md"}));
         return {ok:true,downloadId};
       } catch(error) {
         if(downloadId!=null) await chrome.downloads.cancel(downloadId).catch(()=>{});
-        await updateJob(state.jobId,s=>({...s,mdPending:false,downloadId:null})).catch(()=>{});
-        throw error;
+        return saveFailure(state,error,'mdPending');
       }
     }
     case "SET_STATUS": {
@@ -442,9 +490,9 @@ async function handle(message, sender) {
       const finished=await updateJob(state.jobId,s=>{
         const pdfParts=s.pdfParts||[];
         const covered=pdfParts.length?pdfParts[0].firstPage===1 && pdfParts.every((part,index)=>part.part===index+1 && part.firstPage===(index?pdfParts[index-1].lastPage+1:1) && part.lastPage>=part.firstPage) && pdfParts.at(-1).lastPage===s.count:true;
-        const incomplete=s.downloadPending || s.pdfPending || s.mdPending || count!==s.count || s.count<1 || !covered || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.settings?.structured==="markdown" && !s.mdSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
+        const incomplete=s.downloadPending || s.pdfPending || s.mdPending || s.folderAccessRequired || count!==s.count || s.count<1 || !covered || (["pdf","both"].includes(s.settings?.format) && !s.pdfSaved) || (s.settings?.structured==="markdown" && !s.mdSaved) || (s.totalReplies!=null && s.completedReplies!==s.totalReplies);
         const finalPhase = s.phase === "Cancelling" ? "Cancelled" : phase === "Completed" && incomplete ? "Failed" : phase;
-        return {...s,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Output count or PDF completion mismatch" : String(detail || finalPhase)};
+        return {...s,folderAccessRequired:false,phase:finalPhase,message:finalPhase !== phase && finalPhase === "Failed" ? "Output count or PDF completion mismatch" : String(detail || finalPhase)};
       });
       await rememberSession(finished).catch(()=>{});
       return {ok:true};
@@ -453,7 +501,7 @@ async function handle(message, sender) {
   }
 }
 chrome.runtime.onMessage.addListener((message,sender,sendResponse)=>{
-  handle(message,sender).then(sendResponse).catch(error=>sendResponse({error:errorText(error)}));
+  handle(message,sender).then(sendResponse).catch(error=>sendResponse({error:errorText(error),...(error.code==='FOLDER_PERMISSION_REQUIRED'?{code:error.code}:{})}));
   return true;
 });
 // Reload/close invalidates the original document. Never resume into a different chat.
@@ -469,7 +517,7 @@ async function finalizeInterruptedStartup(reason) {
   const ended=await transaction(async()=>{
     const state=await readStatus();
     if(!ACTIVE.has(state.phase)) return null;
-    const next={...state,phase:"Failed",downloadPending:false,pdfPending:false,mdPending:false,downloadId:null,message:reason};
+    const next={...state,phase:"Failed",downloadPending:false,pdfPending:false,mdPending:false,folderAccessRequired:false,downloadId:null,message:reason};
     await writeStatus(next);
     return next;
   });

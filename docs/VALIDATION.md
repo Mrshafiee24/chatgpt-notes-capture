@@ -4,6 +4,8 @@ These are reproducible local checks of the current unreleased source. **No test 
 
 ## Browser and unit coverage
 
+- Permission-expiry recovery: mocked worker registers 70 PDF pages, rejects the final save with a revoked grant, retains the page count and pending state across service-worker restart, renews permission and saves the same PDF payload without changing destinations. Companion cases cover PNG, PDF volumes, Markdown, cancellation, badge clearing and waiting-job heartbeat. Chrome screenshot E2E confirms that an injected permission failure at the final PDF save retries byte-identical data with no further screenshots, and that cancelling a pending authorization does not save it. Chrome popup fixture confirms same-folder renewal while a job is active and distinguishes captured pages from saved files. Native OS permission expiry and renewal remain unverified in a live toolbar popup.
+
 - Chrome rendering regression covers fully clipped MathML and screen-reader labels, preservation of visible KaTeX HTML, long inline prose wrapping, a visible 193px span positioned beyond a 1100px capture, and genuine nested horizontal clipping. The original conversation DOM is unchanged. The reported live reply has not been reproduced directly.
 
 - JavaScript unit tests cover MV3 job ownership and lifecycle, stale-capture watchdog behavior, cancellation, pause/resume, numbered PNG and direct-folder output, Markdown metadata, PDF geometry, compression and segmentation. Added atomic `SET_DESTINATION`/`START` tests for concurrent calls, selected-folder identity, revoked write permission, failed Chrome storage updates and competing selections; a rejected transaction neither changes the saved choice nor silently starts a downloads job.

@@ -8,9 +8,26 @@
   let jobId = null;
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   async function rpc(type, extras = {}) {
-    const result = await chrome.runtime.sendMessage({type, jobId, ...extras});
-    if (!result || result.error) throw new Error(result?.error || 'Capture worker did not respond');
-    return result;
+    const message={type,jobId,...extras};
+    for (;;) {
+      const result = await chrome.runtime.sendMessage(message);
+      if(result?.code==='FOLDER_PERMISSION_REQUIRED' && ['SAVE_PNG','SAVE_PDF','SAVE_PDF_PART','SAVE_MARKDOWN'].includes(type)) {
+        // Retain the encoded payload here; only small status messages cross
+        // the worker while waiting. The user can authorize in the popup
+        // without repeating a capture or regenerating the PDF.
+        for (;;) {
+          if(cancelled) throw new Error('Cancelled');
+          await sleep(1000);
+          if(cancelled) throw new Error('Cancelled');
+          const access=await rpc('WAIT_FOLDER_ACCESS');
+          if(access.ready) break;
+        }
+        if(cancelled) throw new Error('Cancelled');
+        continue;
+      }
+      if (!result || result.error) throw new Error(result?.error || 'Capture worker did not respond');
+      return result;
+    }
   }
   function layoutBoundaries(content) {
     const root = content.getBoundingClientRect();

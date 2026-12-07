@@ -6,7 +6,7 @@ const path=require('node:path');
 const {inflateSync}=require('node:zlib');
 const context={TextEncoder,Blob,Response,CompressionStream,btoa};
 vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../pdf.js'),'utf8'),context);
-const {Writer}=context.notesPdf;
+const {Writer,pagePixelScale}=context.notesPdf;
 
 function canvas(width,height,rgb) {
   const rgba=Uint8ClampedArray.from(Array.from({length:width*height},()=>[...rgb,255]).flat());
@@ -41,4 +41,16 @@ test('PDF rejects invalid dimensions, transparency and empty documents',async()=
   assert.throws(()=>writer.toBytes(),/empty PDF/);
   await assert.rejects(writer.addCanvas(canvas(0,1,[1,2,3])),/dimensions/);
   await assert.rejects(writer.addCanvas({width:1,height:1,getContext:()=>({getImageData:()=>({data:[0,0,0,100]})})}),/not opaque/);
+});
+test('high-density PDF preserves source pixels while keeping CSS-sized page geometry',async()=>{
+  const writer=new Writer();
+  assert.equal(pagePixelScale(1,1100,1350),1);
+  assert.equal(pagePixelScale(2,1100,1350),2);
+  assert.equal(pagePixelScale(3,1100,1350),2);
+  assert.ok(pagePixelScale(2,2200,5000) < 1.1);
+  await assert.rejects(writer.addCanvas(canvas(3,2,[10,20,30]),5,1),/dimensions/);
+  await writer.addCanvas(canvas(4,2,[10,20,30]),2,1);
+  const pdf=Buffer.from(writer.toBytes()).toString('latin1');
+  assert.match(pdf,/\/MediaBox \[0 0 1\.50 0\.75\]/);
+  assert.match(pdf,/\/Subtype \/Image \/Width 4 \/Height 2/);
 });

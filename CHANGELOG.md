@@ -4,6 +4,7 @@
 
 - Add selectable PNG, PDF, and PNG + PDF outputs to the capture popup.
 - Generate one ordered `notes.pdf` directly from rendered page canvases using lossless RGB compression, including Persian RTL, formulas, and images as pixels.
+- Preserve native Chrome screenshot detail in PDF pages up to 2x CSS resolution (subject to a 12 MP/page memory guard), without changing PNG dimensions or printed PDF page size.
 - Save PDFs to either the authorized output folder or Chrome downloads, report PDF completion in job status, and include page/PDF metadata in export manifests.
 - Add PDF-format and lifecycle regression tests; actual live ChatGPT PDF acceptance remains pending. No release is authorized yet.
 

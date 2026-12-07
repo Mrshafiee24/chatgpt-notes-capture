@@ -130,15 +130,23 @@
       const results = [];
       for (const plan of plans) {
         await waitVisible();
+        const pageHeight = plan.end - plan.start + 2*padding;
+        await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Capturing page ${sequence}`}});
+        // Resolve screenshot pixel density before allocating the PDF canvas.
+        // A 2x screen can carry twice the real text detail of a CSS-sized PNG.
+        if (pdfWriter) await getTile(Math.floor(plan.start / viewportH) * viewportH);
+        const pdfScale = pdfWriter ? notesPdf.pagePixelScale(scale,settings.width,pageHeight) : 1;
         const canvas = document.createElement('canvas');
-        canvas.width = settings.width;
-        canvas.height = plan.end - plan.start + 2*padding;
+        // Floor both dimensions so the 12 MP memory guard cannot be exceeded
+        // by rounding when a page is near the pixel budget.
+        canvas.width = Math.floor(settings.width*pdfScale);
+        canvas.height = Math.floor(pageHeight*pdfScale);
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Cannot create canvas context');
+        ctx.setTransform(canvas.width/settings.width,0,0,canvas.height/pageHeight,0,0);
         ctx.fillStyle = background;
         ctx.imageSmoothingQuality='high';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Capturing image ${sequence}`}});
+        ctx.fillRect(0, 0, settings.width, pageHeight);
         for (let y = Math.floor(plan.start / viewportH) * viewportH; y < plan.end; y += viewportH) {
           const current = await getTile(y);
           const part = tileIntersection(plan,y,viewportH);
@@ -148,9 +156,24 @@
           ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY+padding,settings.width,part.height);
         }
         await waitVisible();
-        const pageHeight = canvas.height;
-        if (pdfWriter) await pdfWriter.addCanvas(canvas);
-        const png = settings.format==='pdf' ? null : canvas.toDataURL('image/png');
+        if (pdfWriter) await pdfWriter.addCanvas(canvas,settings.width,pageHeight);
+        let png = null;
+        if (settings.format!=='pdf') {
+          if (pdfScale===1) {
+            png=canvas.toDataURL('image/png');
+          } else {
+            // Combined output retains the original CSS-pixel PNG dimensions.
+            const pngCanvas=document.createElement('canvas');
+            pngCanvas.width=settings.width;
+            pngCanvas.height=pageHeight;
+            const pngContext=pngCanvas.getContext('2d');
+            if(!pngContext) throw new Error('Cannot create PNG canvas context');
+            pngContext.imageSmoothingQuality='high';
+            pngContext.drawImage(canvas,0,0,pngCanvas.width,pngCanvas.height);
+            png=pngCanvas.toDataURL('image/png');
+            pngCanvas.width=pngCanvas.height=0;
+          }
+        }
         canvas.width = canvas.height = 0;
         if (png) {
           await rpc('SAVE_PNG', {dataUrl: png, filename: `ChatGPT_Notes/${settings.session}/${sequence}.png`,height:pageHeight,reply:replyNumber,page:plan.page,forcedSplit:plan.forced});

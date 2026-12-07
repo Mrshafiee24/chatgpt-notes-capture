@@ -5,7 +5,17 @@
 globalThis.notesPdf = (() => {
   const encoder = new TextEncoder();
   const MAX_COMPRESSED_BYTES = 32 * 1024 * 1024;
+  const MAX_PAGE_PIXELS = 12_000_000;
   const SCALE = 0.75; // 96 CSS pixels per inch -> 72 PDF points per inch.
+
+  // Use real screenshot detail where available; enlarging a 1x screenshot
+  // cannot create new detail. Limit large pages to control browser memory.
+  function pagePixelScale(screenScale,cssWidth,cssHeight) {
+    if (!Number.isFinite(screenScale) || screenScale<=0 || !Number.isInteger(cssWidth) || !Number.isInteger(cssHeight) || cssWidth<1 || cssHeight<1 || cssWidth*cssHeight>MAX_PAGE_PIXELS) {
+      throw new Error('Invalid PDF capture dimensions or screenshot scale');
+    }
+    return Math.min(2,Math.max(1,screenScale),Math.sqrt(MAX_PAGE_PIXELS/(cssWidth*cssHeight)));
+  }
 
   class Writer {
     constructor() {
@@ -13,9 +23,9 @@ globalThis.notesPdf = (() => {
       this.compressedBytes = 0;
     }
 
-    async addCanvas(canvas) {
+    async addCanvas(canvas,cssWidth=canvas.width,cssHeight=canvas.height) {
       const {width,height} = canvas;
-      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 2200 || height > 5064) {
+      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4400 || height > 10128 || width*height>MAX_PAGE_PIXELS || !Number.isInteger(cssWidth) || !Number.isInteger(cssHeight) || cssWidth < 1 || cssWidth > 2200 || cssHeight < 1 || cssHeight > 5064 || width<cssWidth || height<cssHeight) {
         throw new Error('Invalid PDF page dimensions');
       }
       const context = canvas.getContext('2d');
@@ -39,7 +49,7 @@ globalThis.notesPdf = (() => {
         throw new Error('PDF size exceeds the 32 MiB safety limit. Capture fewer pages per session.');
       }
       this.compressedBytes += compressed.length;
-      this.pages.push({width,height,compressed});
+      this.pages.push({width,height,cssWidth,cssHeight,compressed});
     }
 
     toBytes() {
@@ -58,8 +68,9 @@ globalThis.notesPdf = (() => {
         const pageId=3+i*3;
         const imageId=pageId+1;
         const contentId=pageId+2;
-        const width=(page.width*SCALE).toFixed(2);
-        const height=(page.height*SCALE).toFixed(2);
+        // The printed page dimensions track CSS layout, not device pixels.
+        const width=(page.cssWidth*SCALE).toFixed(2);
+        const height=(page.cssHeight*SCALE).toFixed(2);
         object(pageId,()=>write(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /XObject << /Im0 ${imageId} 0 R >> >> /Contents ${contentId} 0 R >>\n`));
         object(imageId,()=>{
           write(`<< /Type /XObject /Subtype /Image /Width ${page.width} /Height ${page.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors 3 /BitsPerComponent 8 /Columns ${page.width} >> /Length ${page.compressed.length} >>\nstream\n`);
@@ -94,5 +105,5 @@ globalThis.notesPdf = (() => {
     }
   }
 
-  return {Writer};
+  return {Writer,pagePixelScale};
 })();

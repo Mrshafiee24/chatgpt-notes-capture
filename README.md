@@ -16,6 +16,8 @@ A local-first Chrome extension for capturing rendered ChatGPT academic notes as 
 
 Requires Chrome 106 or newer for the capture and PDF compression APIs. Folder selection also depends on File System Access API availability and permission. Each run creates a session subfolder in the chosen directory or `ChatGPT_Notes/<label>_<timestamp>_<random-id>/` under Chrome downloads. Selected PNGs are numbered from `1.png` without gaps; PDF mode creates `notes.pdf` in page order. Export capture manifest is optional. PDF pages preserve the captured appearance as losslessly compressed images; the PDF text is not searchable or selectable.
 
+PDF export automatically retains extra screenshot pixels on high-density screens (up to 2x CSS resolution and 12 megapixels per page); PDF page dimensions and existing PNG dimensions stay the same. Standard 1x screenshots cannot gain extra detail through upscaling. Higher PDF resolution can increase file size and browser memory usage.
+
 ## Architecture
 
 | File | Responsibility |

@@ -158,5 +158,37 @@ with sync_playwright() as pw:
         }''')
         assert overflow, 'Vertical overflow was silently accepted'
         print('Vertical overflow regression passed')
+
+        # Hidden accessibility duplicates have scroll geometry but no ink.
+        # KaTeX's visible HTML branch intentionally uses aria-hidden=true.
+        page.set_content('''<style>
+          .chat .katex-mathml {position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(1px,1px,1px,1px);white-space:nowrap;}
+          .chat .sr-only {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;}
+          .nowrap-content {white-space:nowrap;}
+        </style><main class="chat"><article id="source" style="width:1100px;position:relative">
+          <p>فرمول <span class="katex"><span class="katex-mathml"><span style="display:inline-block;width:193px">Accessible equation</span></span><span class="katex-html" aria-hidden="true">∇θJ</span></span></p>
+          <span class="sr-only"><span style="display:inline-block;width:1400px">Accessible label</span></span>
+          <p><span id="long-prose">'''+('long_identifier_'*100)+'''</span></p>
+        </article></main>''')
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        result=page.evaluate('''() => {
+          const source=document.querySelector('#source');
+          const {clone}=notesRender.cloneReply(source);
+          clone.style.width='1100px';document.body.append(clone);
+          notesRender.assertNoOverflow(clone);
+          const check={hiddenMath:getComputedStyle(clone.querySelector('.katex-mathml')).display,
+            hiddenLabel:getComputedStyle(clone.querySelector('.sr-only')).display,
+            visibleMath:clone.querySelector('.katex-html').getBoundingClientRect().width>0,
+            originalUnchanged:getComputedStyle(source.querySelector('.katex-mathml')).display!=='none',
+            wrapping:getComputedStyle(clone.querySelector('#long-prose')).overflowWrap};
+          const outside=document.createElement('span');outside.style.cssText='position:absolute;left:1050px;top:10px;width:193px;height:20px';outside.textContent='Visible content';clone.append(outside);
+          try{notesRender.assertNoOverflow(clone);check.outsideRejected=false;}catch(error){check.outsideRejected=/extends 143px outside/.test(error.message);}
+          outside.remove();
+          const clipped=document.createElement('span');clipped.style.cssText='display:block;width:60px;height:20px;overflow:hidden;white-space:nowrap';clipped.innerHTML='<span style="display:inline-block;width:193px">Visible clipped text</span>';clone.append(clipped);
+          try{notesRender.assertNoOverflow(clone);check.clippingRejected=false;}catch(error){check.clippingRejected=/Horizontal clipping in span: 193px/.test(error.message);}
+          return check;
+        }''')
+        assert result=={'hiddenMath':'none','hiddenLabel':'none','visibleMath':True,'originalUnchanged':True,'wrapping':'anywhere','outsideRejected':True,'clippingRejected':True},result
+        print('Hidden accessibility duplicates, visible KaTeX, inline wrapping and real horizontal clipping regression passed')
     finally:
         browser.close()

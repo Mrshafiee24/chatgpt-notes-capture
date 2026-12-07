@@ -6,6 +6,22 @@ globalThis.notesRender = (() => {
   const properties = ['direction','unicode-bidi','writing-mode','text-align','font-family','font-size','font-weight','font-style','font-variant','line-height','letter-spacing','word-spacing','white-space','word-break','overflow-wrap','color','background-color','text-decoration-line','text-decoration-color','text-decoration-style','vertical-align','list-style-type','list-style-position','border-top-color','border-right-color','border-bottom-color','border-left-color'];
   const pseudoProperties = ['content','display','position','inset','top','right','bottom','left','width','height','min-width','min-height','max-width','max-height','font-family','font-size','font-weight','font-style','line-height','letter-spacing','color','background','background-color','background-image','background-size','background-position','opacity','transform','vertical-align','margin','padding','border','border-radius','box-sizing','text-decoration','white-space','direction','unicode-bidi','list-style-type'];
   const pseudoExpectations=new WeakMap();
+  // Screen-reader-only content (notably KaTeX's MathML duplicate) can
+  // have large scroll/bounding boxes even though its CSS clips all ink.
+  // Preserve the DOM, but exclude these explicitly zero-area clipped boxes
+  // from the visual clone's layout. Never use aria-hidden as a visual test:
+  // KaTeX's actual visible HTML formula has aria-hidden="true".
+  function fullyClipped(style) {
+    if(!['absolute','fixed'].includes(style.position)) return false;
+    const clip=/^rect\(\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)px\s*,\s*(-?[\d.]+)px\s*\)$/.exec(style.clip);
+    if(clip) {
+      const [top,right,bottom,left]=clip.slice(1).map(Number);
+      if([top,right,bottom,left].every(Number.isFinite) && (right<=left || bottom<=top)) return true;
+    }
+    return /^inset\(50%(?:\s+50%){0,3}\)$/.test(style.clipPath) &&
+      parseFloat(style.width)<=2 && parseFloat(style.height)<=2 &&
+      ['hidden','clip'].includes(style.overflowX) && ['hidden','clip'].includes(style.overflowY);
+  }
   function opaqueColor(elements) {
     const rootDark = getComputedStyle(document.documentElement).colorScheme.includes('dark');
     let result = rootDark ? [33,33,33] : [255,255,255];
@@ -53,7 +69,7 @@ globalThis.notesRender = (() => {
     for (let i=0;i<originals.length;i++) {
       const original=originals[i], copy=copies[i];
       const computed=getComputedStyle(original);
-      if (computed.display==='none') {copy.style.setProperty('display','none','important');continue;}
+      if (computed.display==='none' || fullyClipped(computed)) {copy.style.setProperty('display','none','important');continue;}
       for (const prop of properties) {
         const value=computed.getPropertyValue(prop);
         if (value) copy.style.setProperty(prop,value,'important');
@@ -115,7 +131,7 @@ globalThis.notesRender = (() => {
       el.style.setProperty('max-width','100%','important');
       el.style.setProperty('box-sizing','border-box','important');
     });
-    clone.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,td,th,a').forEach(el=>{
+    clone.querySelectorAll('p,li,h1,h2,h3,h4,h5,h6,td,th,a,span,strong,em,b,i,code').forEach(el=>{
       if(el.closest('.katex,math,svg,pre')) return;
       el.style.setProperty('overflow-wrap','anywhere','important');
     });
@@ -167,7 +183,10 @@ globalThis.notesRender = (() => {
       const rect=node.getBoundingClientRect();
       if(!rect.width || !rect.height) continue;
       if(rect.top<bounds.top-2 || rect.bottom>bounds.bottom+2) throw new Error(`Vertical overflow in ${node.localName}; content extends beyond capture bounds`);
-      if(rect.left<bounds.left-2 || rect.right>bounds.right+2 || (node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(getComputedStyle(node).overflowX))) throw new Error(`Horizontal overflow in ${node.matches('.katex-display')?'equation':node.localName} (${Math.ceil(Math.max(rect.width,node.scrollWidth))}px; capture ${root.clientWidth}px). Increase Width or shorten this element.`);
+      const label=node.matches('.katex-display')?'equation':node.localName;
+      const outside=Math.max(bounds.left-rect.left,rect.right-bounds.right,0);
+      if(outside>2) throw new Error(`Horizontal overflow in ${label}: extends ${Math.ceil(outside)}px outside the ${root.clientWidth}px capture. Increase Width or shorten this element.`);
+      if(node.clientWidth>0 && node.scrollWidth>node.clientWidth+2 && ['auto','scroll','hidden','clip'].includes(getComputedStyle(node).overflowX)) throw new Error(`Horizontal clipping in ${label}: ${node.scrollWidth}px of content inside a ${node.clientWidth}px element (capture ${root.clientWidth}px). Expand the element or adjust its content.`);
     }
     if(rootOverflow) throw new Error(`Content requires ${root.scrollWidth}px; capture width is ${root.clientWidth}px. Increase Width.`);
   }

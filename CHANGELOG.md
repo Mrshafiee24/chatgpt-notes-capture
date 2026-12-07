@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Move normal folder selection and write-permission renewal into the capture popup without opening a separate extension tab. Reuse the saved IndexedDB directory handle and valid Chrome grant, expose renewal only when necessary, preserve the previous destination on picker cancellation, and offer an explicit return to Chrome downloads. Add Chrome popup permission-state UI regression coverage; native extension-popup and restart persistence still require live acceptance.
 - Automatically roll over long lossless image PDFs into consecutively numbered `notes_part_NNN.pdf` volumes at the 32 MiB compressed-stream limit, retaining already saved volumes and verifying contiguous page coverage before reporting success. Small sessions still receive a single `notes.pdf`.
 - Rebuild long PDFs from existing PNGs using the same volume rollover, preserving complete sequence checks. Add a CSP-locked, fully offline image-based HTML archive with all selected PNG pages embedded and no copied ChatGPT DOM or external assets.
 - Check the exact file byte count of completed Chrome downloads, reject mismatches, and test both destination modes, interrupted downloads, partial PDFs and volume counts.

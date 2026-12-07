@@ -40,6 +40,7 @@ jobs:
           python -m playwright install --with-deps chrome
       - name: Run installed-Chrome rendering and capture regressions
         run: |
+          python chatgpt-notes-capture/tests/folder_popup_fixture.py
           python chatgpt-notes-capture/tests/render_fixture.py
           python chatgpt-notes-capture/tests/conversation_fixture.py
           python chatgpt-notes-capture/tests/pdf_fixture.py

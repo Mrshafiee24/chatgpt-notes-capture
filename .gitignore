@@ -49,3 +49,4 @@
 !/chatgpt-notes-capture/tests/pdf_benchmark.py
 !/chatgpt-notes-capture/tests/capture_benchmark.py
 !/chatgpt-notes-capture/tests/structured_fixture.py
+!/chatgpt-notes-capture/tests/folder_popup_fixture.py

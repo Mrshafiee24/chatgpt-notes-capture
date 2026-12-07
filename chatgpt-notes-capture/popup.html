@@ -23,8 +23,10 @@
   <section class="status" role="status" aria-live="polite"><strong id="phase">Idle</strong><span id="message">Open a ChatGPT conversation to begin.</span><progress id="progress" max="1" value="0" aria-label="Completed replies"></progress><small id="replies"></small><small id="saved"></small></section>
   <div class="actions"><button type="button" class="secondary" id="cancelBtn" disabled>Cancel</button><button type="button" class="secondary" id="showOutputBtn" disabled>Show saved file</button></div>
   <p class="destination" id="destinationLabel">Chrome downloads / ChatGPT_Notes</p>
+  <button type="button" class="secondary" id="allowFolderBtn" hidden>Allow folder access</button>
   <details id="moreActions"><summary>Files and tools</summary>
     <button type="button" class="secondary" id="chooseFolderBtn">Choose save folder</button>
+    <button type="button" class="secondary" id="useDownloadsBtn" hidden>Use Chrome downloads instead</button>
     <button type="button" class="secondary" id="downloadsBtn">Open downloads</button>
     <button type="button" class="secondary" id="exportBtn" disabled>Export capture manifest</button>
     <button type="button" class="secondary" id="rebuildPdfBtn">Rebuild PDF / offline HTML from PNGs</button>
@@ -36,4 +38,4 @@
     <button type="button" class="secondary" id="promptBtn">Copy academic section prompt</button>
   </details>
   <p class="help">Keep this tab visible while capturing. Every run creates a new session folder.</p>
-</main><script src="popup.js"></script></body></html>
+</main><script src="output.js"></script><script src="popup.js"></script></body></html>

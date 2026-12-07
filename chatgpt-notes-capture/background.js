@@ -183,11 +183,10 @@ async function start(settings) {
   }
 }
 async function handle(message, sender) {
-  if (["START","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","CHOOSE_FOLDER","SHOW_OUTPUT","OPEN_PDF_BUILDER","SHOW_HISTORY_OUTPUT"].includes(message.type)) {
+  if (["START","CANCEL","GET_STATUS","EXPORT_MANIFEST","SHOW_DOWNLOADS","SHOW_OUTPUT","OPEN_PDF_BUILDER","SHOW_HISTORY_OUTPUT"].includes(message.type)) {
     if (sender.tab || sender.id !== chrome.runtime.id) throw new Error("Untrusted control request");
     if (message.type === "START") return start(message.settings);
     if (message.type === "GET_STATUS") return {state:await readStatus()};
-    if (message.type === "CHOOSE_FOLDER") {await chrome.tabs.create({url:chrome.runtime.getURL("folder.html")});return {ok:true};}
     if (message.type === "OPEN_PDF_BUILDER") {await chrome.tabs.create({url:chrome.runtime.getURL("converter.html")});return {ok:true};}
     if (message.type === "SHOW_HISTORY_OUTPUT") {
       const {captureHistory:history=[]}=await chrome.storage.local.get(HISTORY_KEY);

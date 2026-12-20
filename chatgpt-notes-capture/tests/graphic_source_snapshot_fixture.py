@@ -102,7 +102,7 @@ if __name__=="__main__":
                     content.prepend(spacer);
                   }
                   const css=document.createElement('style');
-                  css.textContent='article .viz-surface{background-image:linear-gradient(90deg,rgb(70,195,75),rgb(70,195,75))}';
+                  css.textContent='article .viz-surface{background-image:linear-gradient(90deg,rgb(70,195,75),rgb(70,195,75))} #notes-capture-overlay canvas[data-nc-rasterized]{opacity:0!important}';
                   document.head.append(css);
                   if(theme==='dark'){
                     document.body.style.background='rgb(12,12,12)';

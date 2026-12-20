@@ -113,12 +113,19 @@
     // anything into the overlay; ordinary text, equations and inline icons
     // retain the existing DOM cloning path.
     const graphicSnapshots=new Map();
-    const graphics=[...notesRender.descendants(source)].filter(el=>{
-      if(el.localName!=='svg' && el.localName!=='canvas') return false;
+    const graphicSelector='svg,canvas,figure,[role="img"],.recharts-wrapper,.recharts-responsive-container,[data-chart]';
+    const candidates=[...notesRender.descendants(source)].filter(el=>{
+      if(!el.matches(graphicSelector)) return false;
       if(el.closest('.katex,.katex-display,math') || el.parentElement?.closest('svg')) return false;
       const computed=getComputedStyle(el),rect=el.getBoundingClientRect();
       return computed.display!=='none' && computed.visibility!=='hidden' &&
         rect.width>=160 && rect.height>=85;
+    });
+    const candidateSet=new Set(candidates);
+    const graphics=candidates.filter(el=>{
+      for(let parent=el.parentElement||el.getRootNode().host;parent;parent=parent.parentElement||parent.getRootNode().host)
+        if(candidateSet.has(parent)) return false;
+      return true;
     });
     if(graphics.length>50) throw new Error('Too many graphical regions (over 50) in one reply; capture fewer sections at once');
     if(graphics.length) {
@@ -160,9 +167,27 @@
           if(w<1 || h<1 || x<0 || y<0 || x+w>image.width || y+h>image.height) throw new Error('Graphic lies outside the visible screenshot');
           const cropped=document.createElement('canvas');
           cropped.width=w;cropped.height=h;
-          const context=cropped.getContext('2d');
+          const context=cropped.getContext('2d',{willReadFrequently:true});
           if(!context) throw new Error('Could not prepare graphic image');
           context.drawImage(image,x,y,w,h,0,0,w,h);
+          // Reject a uniformly blank graphical region instead of exporting
+          // a successful-looking PDF with an empty chart.
+          const pixels=context.getImageData(0,0,w,h).data;
+          let painted=false;
+          for(let i=4;i<pixels.length;i+=4) {
+            if(Math.abs(pixels[i]-pixels[0])+Math.abs(pixels[i+1]-pixels[1])+Math.abs(pixels[i+2]-pixels[2])>24) {painted=true;break;}
+          }
+          if(!painted) {
+            // A solid-color graphic is valid if it differs from the adjacent
+            // page background (e.g. a heatmap or a filled SVG).
+            const adjacent=document.createElement('canvas');
+            adjacent.width=adjacent.height=1;
+            const sample=adjacent.getContext('2d');
+            sample.drawImage(image,x-1,y+Math.floor(h/2),1,1,0,0,1,1);
+            const bg=sample.getImageData(0,0,1,1).data;
+            if(Math.abs(pixels[0]-bg[0])+Math.abs(pixels[1]-bg[1])+Math.abs(pixels[2]-bg[2])<=24)
+              throw new Error('A graphical region is blank in the source screenshot. Wait for the chart to render and retry.');
+          }
           graphicSnapshots.set(graphic,{bitmap:cropped,width:rect.width,height:rect.height});
           verifySource();
         }
@@ -184,6 +209,11 @@
       const height = Math.ceil(content.getBoundingClientRect().height);
       if (height <= 0 || height > 250000) throw new Error('Reply height is invalid or exceeds the 250,000 CSS-pixel safety limit');
       const layout = layoutBoundaries(content);
+      const origin=content.getBoundingClientRect();
+      const preservedGraphics=[...notesRender.descendants(content)].filter(el=>el.matches('canvas[data-nc-rasterized]')).map(bitmap=>{
+        const rect=bitmap.getBoundingClientRect();
+        return {bitmap,x:rect.left-origin.left,y:rect.top-origin.top,width:rect.width,height:rect.height};
+      });
       let plans = planSegments(height, layout.boundaries, settings.maxHeight-2*padding, 0.35, layout.protectedRanges, settings.segmentation === 'height' ? [] : layout.sectionStarts).map((plan,index)=>({...plan,page:index+1}));
       if(settings.reviewSections) {
         // Review the actual measured plan in the page, not the short-lived popup.
@@ -246,6 +276,17 @@
           const sh = Math.round((part.sourceY + part.height) * scale) - sy;
           ctx.drawImage(current.image,0,sy,Math.round(settings.width*scale),sh,0,part.destinationY+padding,settings.width,part.height);
         }
+        // Composite the preserved source pixels directly into the output,
+        // independent of whether Chrome painted the translated overlay.
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0,padding,settings.width,plan.end-plan.start);
+        ctx.clip();
+        for(const graphic of preservedGraphics) {
+          if(graphic.y+graphic.height<=plan.start || graphic.y>=plan.end) continue;
+          ctx.drawImage(graphic.bitmap,graphic.x,graphic.y-plan.start+padding,graphic.width,graphic.height);
+        }
+        ctx.restore();
         await waitVisible();
         // In combined mode write the recoverable PNG before encoding its PDF
         // page. A size-limit or memory failure must not discard this page.

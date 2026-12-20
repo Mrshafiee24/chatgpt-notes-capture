@@ -4,12 +4,46 @@
 // change when a reply is moved out of the conversation layout.
 globalThis.notesRender = (() => {
   const properties = ['direction','unicode-bidi','writing-mode','text-align','font-family','font-size','font-weight','font-style','font-variant','line-height','letter-spacing','word-spacing','white-space','word-break','overflow-wrap','color','background-color','text-decoration-line','text-decoration-color','text-decoration-style','vertical-align','list-style-type','list-style-position','border-top-color','border-right-color','border-bottom-color','border-left-color'];
+  // Chart libraries frequently style paths via selectors on conversation
+  // ancestors. Those selectors no longer match in the detached capture frame.
+  const svgProperties = ['display','visibility','opacity','fill','fill-opacity','fill-rule','stroke','stroke-opacity','stroke-width','stroke-linecap','stroke-linejoin','stroke-miterlimit','stroke-dasharray','stroke-dashoffset','paint-order','vector-effect','marker-start','marker-mid','marker-end','clip-path','clip-rule','filter','mask','shape-rendering','text-anchor','dominant-baseline','stop-color','stop-opacity','flood-color','flood-opacity','color-interpolation','color-interpolation-filters','transform','transform-box','transform-origin'];
   const pseudoProperties = ['content','display','position','inset','top','right','bottom','left','width','height','min-width','min-height','max-width','max-height','font-family','font-size','font-weight','font-style','line-height','letter-spacing','color','background','background-color','background-image','background-size','background-position','opacity','transform','vertical-align','margin','padding','border','border-radius','box-sizing','text-decoration','white-space','direction','unicode-bidi','list-style-type'];
   const pseudoExpectations=new WeakMap();
   const SVG_NS='http://www.w3.org/2000/svg';
   const svgDefinitions='defs,clipPath,mask,marker,pattern,symbol,linearGradient,radialGradient,filter';
   const mathClipSelector='.hide-tail,.stretchy,.halfarrow-left,.halfarrow-right,.brace-left,.brace-center,.brace-right';
   const clipsAxis=value=>value==='hidden'||value==='clip';
+  // querySelectorAll does not cross Shadow DOM boundaries. Visual charts can
+  // live inside open shadow roots even when their light DOM host has no nodes.
+  function* descendants(root) {
+    if(root.shadowRoot) yield* descendants(root.shadowRoot);
+    for(const child of root.children) {
+      yield child;
+      yield* descendants(child);
+    }
+  }
+  function cloneTreePairs(source,copy) {
+    const pairs=[];
+    function visit(original,cloned) {
+      pairs.push([original,cloned]);
+      if(original.shadowRoot) {
+        let shadow=cloned.shadowRoot;
+        if(!shadow) {
+          try {shadow=cloned.attachShadow({mode:'open',delegatesFocus:original.shadowRoot.delegatesFocus});}
+          catch {throw new Error('Cannot preserve the chart Shadow DOM during capture');}
+        }
+        shadow.replaceChildren(...[...original.shadowRoot.childNodes].map(node=>node.cloneNode(true)));
+        // Constructable stylesheets are not included in cloneNode().
+        shadow.adoptedStyleSheets=original.shadowRoot.adoptedStyleSheets;
+        const originals=[...original.shadowRoot.children],copies=[...shadow.children];
+        originals.forEach((element,i)=>visit(element,copies[i]));
+      }
+      const originals=[...original.children],copies=[...cloned.children];
+      originals.forEach((element,i)=>visit(element,copies[i]));
+    }
+    visit(source,copy);
+    return pairs;
+  }
   function isMathSvgClip(node) {
     // KaTeX deliberately draws very wide SVG paths, then reveals a slice
     // for stretchy accents, braces and arrows. Do not treat arbitrary
@@ -134,23 +168,30 @@ globalThis.notesRender = (() => {
   }
   function cloneReply(source) {
     const clone=source.cloneNode(true);
-    const originals=[source,...source.querySelectorAll('*')];
-    const copies=[clone,...clone.querySelectorAll('*')];
-    const pseudoRules=[];
-    for (let i=0;i<originals.length;i++) {
-      const original=originals[i], copy=copies[i];
+    const pairs=cloneTreePairs(source,clone);
+    const pseudoRules=new Map();
+    for (let i=0;i<pairs.length;i++) {
+      const [original,copy]=pairs[i];
       const computed=getComputedStyle(original);
       if (computed.display==='none' || fullyClipped(computed)) {copy.style.setProperty('display','none','important');continue;}
       for (const prop of properties) {
         const value=computed.getPropertyValue(prop);
         if (value) copy.style.setProperty(prop,value,'important');
       }
+      if(original.namespaceURI===SVG_NS) {
+        for(const prop of svgProperties) {
+          const value=computed.getPropertyValue(prop);
+          if(value) copy.style.setProperty(prop,value,'important');
+        }
+      }
       if(original.namespaceURI===SVG_NS && original.localName==='svg' || isMathSvgClip(original)) {
         // Preserve the source clipping semantics when ancestor-dependent
         // styles stop matching in the capture overlay.
         for(const prop of ['overflow-x','overflow-y']) copy.style.setProperty(prop,computed.getPropertyValue(prop),'important');
       }
-      preserveGeneratedContent(original,copy,i,pseudoRules);
+      const scope=copy.getRootNode();
+      if(!pseudoRules.has(scope)) pseudoRules.set(scope,[]);
+      preserveGeneratedContent(original,copy,i,pseudoRules.get(scope));
       if (original instanceof HTMLImageElement) {
         copy.removeAttribute('srcset');copy.removeAttribute('sizes');
         copy.loading='eager';
@@ -183,10 +224,8 @@ globalThis.notesRender = (() => {
       el.style.setProperty('overflow-wrap','anywhere','important');
       el.style.setProperty('max-width','100%','important');
     });
-    const originalMedia=[...source.querySelectorAll('img,canvas')];
-    clone.querySelectorAll('img,canvas').forEach((el,index)=>{
-      const original=originalMedia[index];
-      if (original) {
+    for(const [original,el] of pairs) {
+      if(original.matches('img,canvas')) {
         const rect=original.getBoundingClientRect();
         if(rect.width>0 && rect.height>0) {
           el.style.setProperty('width',`${rect.width}px`,'important');
@@ -195,10 +234,10 @@ globalThis.notesRender = (() => {
           el.style.setProperty('object-fit',fit,'important');
           el.style.setProperty('object-position',getComputedStyle(original).objectPosition,'important');
         }
+        el.style.setProperty('max-width','100%','important');
+        el.style.setProperty('height','auto','important');
       }
-      el.style.setProperty('max-width','100%','important');
-      el.style.setProperty('height','auto','important');
-    });
+    }
     // Reflow prose and shrink flex/grid children whose intrinsic minimum
     // width was inherited from the original conversation layout.
     clone.querySelectorAll('div,section,article,main,p,li,h1,h2,h3,h4,h5,h6,blockquote,pre,figure,table').forEach(el=>{
@@ -215,17 +254,19 @@ globalThis.notesRender = (() => {
       el.style.setProperty('width','100%','important');
       el.style.setProperty('table-layout','fixed','important');
     });
-    if(pseudoRules.length) {
+    for(const [scope,rules] of pseudoRules) {
+      if(!rules.length) continue;
       const sheet=document.createElement('style');
-      sheet.textContent=pseudoRules.join('\n');
-      clone.append(sheet);
+      sheet.textContent=rules.join('\n');
+      (scope instanceof ShadowRoot?scope:clone).append(sheet);
     }
     return {clone,background:backgroundOf(source)};
   }
   async function waitForAssets(root,timeout=10000) {
     let timer;
+    const nodes=[...descendants(root)];
     const ready=Promise.all([
-      ...[...root.querySelectorAll('img')].filter(img=>getComputedStyle(img).display!=='none' && img.getClientRects().length).map(async img=>{
+      ...nodes.filter(node=>node.localName==='img' && getComputedStyle(node).display!=='none' && node.getClientRects().length).map(async img=>{
         await img.decode();
         if (!img.naturalWidth) throw new Error('Image did not load');
         if (/^(?:data:image\/gif;|.*\.gif(?:[?#]|$))/i.test(img.currentSrc||img.src||'')) throw new Error('Animated GIF images cannot be captured consistently; use a still image');
@@ -235,27 +276,30 @@ globalThis.notesRender = (() => {
     try {await Promise.race([ready,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Rendering assets timed out')),timeout);})]);}
     finally {clearTimeout(timer);}
     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-    for(const node of [root,...root.querySelectorAll('[data-nc-pseudo]')]) {
+    for(const node of [root,...nodes.filter(node=>node.hasAttribute('data-nc-pseudo'))]) {
       for(const pseudo of pseudoExpectations.get(node)||[]) {
         const content=getComputedStyle(node,`::${pseudo}`).content;
         if(!content || content==='none' || content==='normal') throw new Error(`Generated CSS content (::${pseudo}) was lost during capture`);
       }
     }
-    if([...root.querySelectorAll('animate,animateMotion,animateTransform')].some(el=>{
+    if(nodes.some(el=>{
+      if(el.namespaceURI!==SVG_NS || !['animate','animateMotion','animateTransform'].includes(el.localName)) return false;
       const svg=el.closest('svg');
       return svg?.getClientRects().length && getComputedStyle(svg).display!=='none';
     })) throw new Error('Animated SVG content cannot be captured consistently');
   }
   function freezeAnimations(root) {
-    for (const animation of root.getAnimations?.({subtree:true})||[]) {
-      try { animation.pause(); } catch { /* Detached or completed animation. */ }
+    for(const scope of [root,...[...descendants(root)].filter(node=>node.shadowRoot).map(node=>node.shadowRoot)]) {
+      for(const animation of scope.getAnimations?.({subtree:true})||[]) {
+        try { animation.pause(); } catch { /* Detached or completed animation. */ }
+      }
     }
   }
   function assertNoOverflow(root) {
     const bounds=root.getBoundingClientRect();
     const rootOverflow=root.scrollWidth>root.clientWidth+2;
     if(root.scrollHeight>root.clientHeight+2) throw new Error('Vertical overflow: content exceeds measured capture height');
-    for(const node of root.querySelectorAll('*')) {
+    for(const node of descendants(root)) {
       const rect=visualBounds(node,root);
       if(!rect || !rect.width || !rect.height) continue;
       if(rect.top<bounds.top-2 || rect.bottom>bounds.bottom+2) throw new Error(`Vertical overflow in ${node.localName}; content extends beyond capture bounds`);
@@ -269,5 +313,5 @@ globalThis.notesRender = (() => {
     }
     if(rootOverflow) throw new Error(`Content requires ${root.scrollWidth}px; capture width is ${root.clientWidth}px. Increase Width.`);
   }
-  return {cloneReply,waitForAssets,assertNoOverflow,freezeAnimations,visualBounds};
+  return {cloneReply,waitForAssets,assertNoOverflow,freezeAnimations,visualBounds,descendants};
 })();

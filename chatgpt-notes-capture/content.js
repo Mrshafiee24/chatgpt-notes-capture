@@ -34,21 +34,22 @@
     const boundaries = [Math.ceil(root.height)];
     const protectedRanges = [];
     const sectionStarts = [];
-    const sections = [...content.querySelectorAll('h2')].filter(el=>!el.closest('blockquote,table,li,pre,figure') && el.getBoundingClientRect().height>0);
+    const elements=[...notesRender.descendants(content)];
+    const sections = elements.filter(el=>el.matches('h2') && !el.closest('blockquote,table,li,pre,figure') && el.getBoundingClientRect().height>0);
     for (const heading of sections) {
       // Include introductory material and initial padding in the first section.
-      if (heading === sections[0] && ![...content.querySelectorAll('p,h1,h3,pre,table,figure')].some(el=>el.getBoundingClientRect().height>0 && el.getBoundingClientRect().bottom<=heading.getBoundingClientRect().top)) continue;
+      if (heading === sections[0] && !elements.some(el=>el.matches('p,h1,h3,pre,table,figure') && el.getBoundingClientRect().height>0 && el.getBoundingClientRect().bottom<=heading.getBoundingClientRect().top)) continue;
       sectionStarts.push(Math.floor(heading.getBoundingClientRect().top-root.top));
     }
     const selector = 'h1,h2,h3,h4,h5,h6,p,li,pre,table,blockquote,figure,hr,.katex-display,ul,ol,img,svg,canvas';
     const protectedSelector = 'p,li,pre,table,blockquote,figure,.katex-display,img,svg,canvas';
-    for (const el of content.querySelectorAll(selector)) {
+    for (const el of elements.filter(node=>node.matches(selector) || node.shadowRoot)) {
       const rect = notesRender.visualBounds ? notesRender.visualBounds(el,content) : el.getBoundingClientRect();
       if (!rect || !rect.width || !rect.height) continue;
       const top = Math.floor(rect.top - root.top);
       const bottom = Math.ceil(rect.bottom - root.top);
       if (bottom > 0 && bottom <= Math.ceil(root.height)) boundaries.push(bottom);
-      if (el.matches(protectedSelector)) protectedRanges.push({start:top,end:bottom});
+      if (el.matches(protectedSelector) || (el.shadowRoot && [...notesRender.descendants(el.shadowRoot)].some(node=>node.matches('svg,canvas,img')))) protectedRanges.push({start:top,end:bottom});
       if (el.matches('h1,h2,h3,h4,h5,h6') && el.nextElementSibling) {
         const next = el.nextElementSibling;
         const first = next.matches('ul,ol') ? next.querySelector('li') || next : next;

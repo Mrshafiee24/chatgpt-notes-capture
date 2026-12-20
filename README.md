@@ -39,6 +39,7 @@ PDF export automatically retains extra screenshot pixels on high-density screens
 | `pdf.js` | In-browser lossless PDF assembly from captured page canvases |
 | `tests/*.test.js` | Planner and mocked Chrome lifecycle tests |
 | `tests/render_fixture.py` | Synthetic Chrome rendering regression fixture |
+| `tests/graphics_capture_fixture.py` | Real Chrome pixel regression for SVG, transforms, open Shadow DOM, canvas, images, tables and equations across themes and viewports |
 | `tests/conversation_fixture.py` | Synthetic Chrome conversation regression fixture |
 | `tests/pdf_fixture.py` | Synthetic Chrome PDF encoding fixture |
 | `tests/e2e_capture_fixture.py` | Actual Chrome screenshot E2E on synthetic ChatGPT-like Persian academic HTML |
@@ -60,7 +61,7 @@ node --test .\chatgpt-notes-capture\tests\*.test.js
 
 GitHub Actions runs syntax, manifest asset and unit-test checks on pushes and pull requests.
 
-Optional local rendering test (requires Python, Playwright and installed Google Chrome; no browser download or login): `python chatgpt-notes-capture/tests/render_fixture.py`.
+Optional local rendering tests (require Python, Playwright, Pillow and installed Google Chrome; no login): `python chatgpt-notes-capture/tests/render_fixture.py` and `python chatgpt-notes-capture/tests/graphics_capture_fixture.py`. The graphics fixture checks actual PNG pixels and decodes PDF page images to verify color preservation.
 
 Optional local conversation test (same prerequisites): `python chatgpt-notes-capture/tests/conversation_fixture.py`.
 
@@ -71,7 +72,7 @@ Optional complete browser tests: `python chatgpt-notes-capture/tests/e2e_capture
 ## Limitations
 
 - All mode captures only discoverable, rendered assistant replies present in the DOM. The extension reports selected and loaded reply counts; full conversation coverage is unknown. Recognized streaming indicators, unstable content, missing or ambiguous selected content, and scope changes can prevent or abort capture. No server-side message inventory is queried.
-- The capture overlay preserves computed text direction, typography and theme colors and copies canvas pixels. Sample live Persian academic PNGs and synthetic Chrome checks succeeded; complex widgets and arbitrary ChatGPT layouts are not exhaustively verified. Wide content or failed images cause an explicit error rather than intentional clipping.
+- The capture overlay preserves computed text direction, typography and theme colors, SVG paint/transform styles, canvas pixels and accessible open Shadow DOM trees (including adopted stylesheets). Synthetic Chrome checks cover chart pixels in PNG/PDF, but arbitrary ChatGPT widgets and inaccessible closed Shadow DOM are not exhaustively verified. Graphics that have not rendered in the source before cloning cannot be reconstructed from an empty placeholder. Wide content or failed images cause an explicit error rather than intentional clipping.
 - Chrome's visible-tab capture requires the target tab to remain active. The requested width cannot exceed the viewport width.
 - The planner protects paragraph, equation, table, code, figure and list-item boundaries, and tries to keep headings with following content. Oversized protected groups may still require an explicit forced split. Replies above 250,000 CSS pixels fail explicitly. Screenshots are assembled incrementally using one cached viewport tile and one output canvas rather than retaining all viewport images.
 - Downloads are counted only after Chrome reports completion **and its byte count matches the sent data**; direct writes are checked after close and size verification. A save folder can be selected and, when needed, reauthorized inside the popup; its IndexedDB handle is reused while Chrome grants write permission. The service worker serializes destination commits with capture starts to reject stale or in-flight destination changes. Chrome may still require renewal if access was revoked or expired; Chrome downloads remains an explicit alternative. PDF compression reads one 64-row strip at a time and automatically saves completed PDF volumes of at most 32 MiB compressed page streams each; creating a final volume still temporarily requires significantly more browser memory than 32 MiB. A single over-limit page still requires smaller capture dimensions. PDF-only runs retain completed PDF volumes but have no PNG backup for pages not yet saved; select PNG + PDF for resilient long-session recovery. A one-minute MV3 watchdog detects stale work after 15 minutes without status updates, excluding deliberately paused work. Live acceptance for these changes remains pending.

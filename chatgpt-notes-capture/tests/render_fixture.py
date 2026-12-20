@@ -250,5 +250,19 @@ with sync_playwright() as pw:
         # geometry validation. This also catches accidentally hidden artwork.
         assert page.locator('#source').screenshot()==page.locator('#svg-copy').screenshot(), 'Clipped SVG pixels changed'
         print('SVG 7222px overflow regression, KaTeX stretchy clipping, nested SVG, visible overflow and pixel comparison passed')
+        page.set_content("""<article id="source"><div class="cm-editor"><div class="cm-content" contenteditable="true"><span style="color:rgb(200,40,90)">import torch</span><div>return self.network(state)</div></div></div><div contenteditable="true">private draft</div><pre><code>torch.Size([32, 2])</code></pre></article>""")
+        page.add_script_tag(path=str(ROOT / 'render.js'))
+        result=page.evaluate("""() => {
+          const source=document.querySelector('#source');
+          const clone=notesRender.cloneReply(source).clone;
+          document.body.append(clone);
+          const code=clone.querySelector('.cm-content');
+          return {text:code?.textContent, color:code&&getComputedStyle(code.querySelector('span')).color,
+            editable:clone.querySelector('[contenteditable]')!==null,
+            draft:clone.textContent.includes('private draft'),
+            simple:clone.querySelector('pre').textContent};
+        }""")
+        assert result=={'text':'import torchreturn self.network(state)','color':'rgb(200, 40, 90)','editable':False,'draft':False,'simple':'torch.Size([32, 2])'},result
+        print('Editable code surface preservation and private draft exclusion passed')
     finally:
         browser.close()

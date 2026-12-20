@@ -240,6 +240,17 @@ globalThis.notesRender = (() => {
       marker.style.cssText='display:inline-block!important;font:inherit!important;vertical-align:baseline!important;margin-inline-end:0.35em!important;color:inherit!important;';
       el.replaceWith(marker);
     });
+    // Read-only code editors can expose their rendered code through a
+    // contenteditable surface. Preserve code text, not editing capability.
+    for(const [original,copy] of pairs) {
+      if(!original.matches('[contenteditable]')) continue;
+      if(original.closest('pre,code,[data-language],.cm-editor,.monaco-editor,[data-testid*="code-block"]') ||
+         original.matches('.cm-content,.view-lines')) {
+        copy.removeAttribute('contenteditable');
+        copy.removeAttribute('tabindex');
+        copy.style.setProperty('caret-color','transparent','important');
+      }
+    }
     clone.querySelectorAll('button,[contenteditable],textarea,input').forEach(el=>el.remove());
     // Code wraps to prevent silent loss of text. Math stays in its native direction.
     clone.querySelectorAll('pre,pre code').forEach(el=>{

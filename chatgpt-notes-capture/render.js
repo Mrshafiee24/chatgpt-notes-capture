@@ -188,7 +188,7 @@ globalThis.notesRender = (() => {
       pseudoExpectations.set(copy,expected);
     }
   }
-  function cloneReply(source) {
+  function cloneReply(source,graphicSnapshots=null) {
     const clone=source.cloneNode(true);
     const pairs=cloneTreePairs(source,clone);
     const pseudoRules=new Map();
@@ -220,7 +220,7 @@ globalThis.notesRender = (() => {
         copy.loading='eager';
         if (original.currentSrc) copy.src=original.currentSrc;
       }
-      if (original instanceof HTMLCanvasElement) {
+      if (original instanceof HTMLCanvasElement && !graphicSnapshots?.has(original)) {
         const context=copy.getContext('2d');
         if (!context) throw new Error('Unable to copy rendered canvas');
         context.drawImage(original,0,0);
@@ -282,6 +282,25 @@ globalThis.notesRender = (() => {
       const sheet=document.createElement('style');
       sheet.textContent=rules.join('\n');
       (scope instanceof ShadowRoot?scope:clone).append(sheet);
+    }
+    if(graphicSnapshots?.size) {
+      for(const [original,copy] of pairs) {
+        const snapshot=graphicSnapshots.get(original);
+        if(!snapshot || !clone.contains(copy) && !(copy.getRootNode() instanceof ShadowRoot)) continue;
+        // A canvas bitmap does not depend on page img-src CSP, SVG URL
+        // references or external CSS once the capture overlay is installed.
+        const bitmap=document.createElement('canvas');
+        bitmap.width=snapshot.bitmap.width;
+        bitmap.height=snapshot.bitmap.height;
+        const context=bitmap.getContext('2d');
+        if(!context) throw new Error('Unable to preserve source graphic bitmap');
+        context.drawImage(snapshot.bitmap,0,0);
+        bitmap.setAttribute('role','img');
+        bitmap.setAttribute('aria-label',original.getAttribute('aria-label')||'Captured graphic');
+        bitmap.setAttribute('data-nc-rasterized',original.localName);
+        bitmap.style.cssText=`display:block!important;width:${snapshot.width}px!important;max-width:100%!important;height:auto!important;aspect-ratio:${snapshot.width} / ${snapshot.height}!important;margin:0!important;`;
+        copy.replaceWith(bitmap);
+      }
     }
     return {clone,background:backgroundOf(source)};
   }

@@ -63,8 +63,8 @@
     }
     return {boundaries,protectedRanges,sectionStarts};
   }
-  function setupOverlay(source, width, viewportHeight, padding) {
-    const {clone:content,background} = notesRender.cloneReply(source);
+  function setupOverlay(source, width, viewportHeight, padding, graphicSnapshots=null) {
+    const {clone:content,background} = notesRender.cloneReply(source,graphicSnapshots);
     const overlay = document.createElement('div');
     overlay.id = 'notes-capture-overlay';
     overlay.style.cssText = 'position:fixed!important;inset:0!important;z-index:2147483647!important;background:white!important;overflow:hidden!important;pointer-events:auto!important;';
@@ -108,7 +108,73 @@
     if (settings.width > viewportW) throw new Error(`Chrome viewport is ${viewportW}px wide; increase window width to at least ${settings.width}px`);
     if (viewportH < 300) throw new Error('Chrome viewport is too short (minimum 300px)');
     const padding=settings.padding??24;
-    const {overlay, content, background} = setupOverlay(source, settings.width, viewportH,padding);
+    // A cloned SVG/Canvas can lose its paint even while retaining its layout
+    // box. Capture large rendered graphics from the live page before moving
+    // anything into the overlay; ordinary text, equations and inline icons
+    // retain the existing DOM cloning path.
+    const graphicSnapshots=new Map();
+    const graphics=[...notesRender.descendants(source)].filter(el=>{
+      if(el.localName!=='svg' && el.localName!=='canvas') return false;
+      if(el.closest('.katex,.katex-display,math') || el.parentElement?.closest('svg')) return false;
+      const computed=getComputedStyle(el),rect=el.getBoundingClientRect();
+      return computed.display!=='none' && computed.visibility!=='hidden' &&
+        rect.width>=160 && rect.height>=85;
+    });
+    if(graphics.length>50) throw new Error('Too many graphical regions (over 50) in one reply; capture fewer sections at once');
+    if(graphics.length) {
+      const scrollerCandidates=new Set([document.scrollingElement]);
+      for(const graphic of graphics) {
+        for(let parent=graphic.parentElement||graphic.getRootNode().host;parent;parent=parent.parentElement||parent.getRootNode().host) scrollerCandidates.add(parent);
+      }
+      const scrollers=[...scrollerCandidates].filter(el=>el && (el.scrollHeight>el.clientHeight || el.scrollWidth>el.clientWidth));
+      const savedScroll=scrollers.map(el=>({el,left:el.scrollLeft,top:el.scrollTop}));
+      try {
+        await rpc('SET_STATUS',{status:{phase:'Preparing',message:`Preserving ${graphics.length} rendered graphic(s)`}});
+        for(const graphic of graphics) {
+          await waitVisible();
+          graphic.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
+          // IntersectionObserver-based chart rendering and animation need time
+          // to paint once the real source is inside the viewport.
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          await sleep(650);
+          await waitVisible();
+          const rect=graphic.getBoundingClientRect();
+          if(rect.width>viewportW-4 || rect.height>viewportH-96 ||
+            rect.left<1 || rect.right>viewportW-1 || rect.top<1 || rect.bottom>viewportH-1) {
+            throw new Error(`A graphical region (${Math.ceil(rect.width)} × ${Math.ceil(rect.height)}px) cannot fit visibly in the browser window. Maximize Chrome or reduce zoom, then retry.`);
+          }
+          let screenshot;
+          for(;;) {
+            await waitVisible();
+            screenshot=await rpc('CAPTURE_SCREEN');
+            if(!screenshot.paused) break;
+          }
+          const image=await decode(screenshot.dataUrl);
+          assertViewport();
+          const scale=image.width/viewportW;
+          if(Math.abs(image.height-viewportH*scale)>2) throw new Error('Graphic source screenshot changed dimensions');
+          const x=Math.round(rect.left*scale),y=Math.round(rect.top*scale);
+          const w=Math.round(rect.right*scale)-x,h=Math.round(rect.bottom*scale)-y;
+          if(w<1 || h<1 || x<0 || y<0 || x+w>image.width || y+h>image.height) throw new Error('Graphic lies outside the visible screenshot');
+          const cropped=document.createElement('canvas');
+          cropped.width=w;cropped.height=h;
+          const context=cropped.getContext('2d');
+          if(!context) throw new Error('Could not prepare graphic image');
+          context.drawImage(image,x,y,w,h,0,0,w,h);
+          graphicSnapshots.set(graphic,{bitmap:cropped,width:rect.width,height:rect.height});
+          verifySource();
+        }
+      } finally {
+        for(const {el,left,top} of savedScroll.reverse()) {el.scrollLeft=left;el.scrollTop=top;}
+      }
+    }
+    let captureSetup;
+    try {captureSetup=setupOverlay(source, settings.width, viewportH,padding,graphicSnapshots);}
+    finally {
+      for(const item of graphicSnapshots.values()) item.bitmap.width=item.bitmap.height=0;
+      graphicSnapshots.clear();
+    }
+    const {overlay, content, background} = captureSetup;
     try {
       await notesRender.waitForAssets(content);
       notesRender.freezeAnimations?.(content);

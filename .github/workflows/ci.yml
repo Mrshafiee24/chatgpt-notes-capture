@@ -71,6 +71,7 @@ jobs:
           python chatgpt-notes-capture/tests/folder_popup_fixture.py
           python chatgpt-notes-capture/tests/render_fixture.py
           python chatgpt-notes-capture/tests/graphics_capture_fixture.py
+          python chatgpt-notes-capture/tests/graphic_source_snapshot_fixture.py
           python chatgpt-notes-capture/tests/conversation_fixture.py
           python chatgpt-notes-capture/tests/pdf_fixture.py
           python chatgpt-notes-capture/tests/structured_fixture.py

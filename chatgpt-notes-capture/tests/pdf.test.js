@@ -76,6 +76,20 @@ test('compression streams long pages in bounded image strips',async()=>{
   const decoded=inflateSync(Buffer.from(bytes.subarray(start,start+Number(match[1]))));
   assert.equal(decoded.length,130*(1+2*3));
 });
+test('PDF requests a readback-optimized context for repeated getImageData calls',async()=>{
+  const writer=new Writer();
+  const calls=[];
+  const input=canvas(2,2,[31,85,123]);
+  const getContext=input.getContext;
+  input.getContext=function(type,options){
+    calls.push({type,options});
+    return getContext.call(this,type);
+  };
+  await writer.addCanvas(input);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].type,'2d');
+  assert.equal(calls[0].options?.willReadFrequently,true);
+});
 test('full PDF volume throws a recoverable boundary error without discarding existing pages',async()=>{
   const first=new Writer();
   await first.addCanvas(canvas(64,64,[12,25,48]));

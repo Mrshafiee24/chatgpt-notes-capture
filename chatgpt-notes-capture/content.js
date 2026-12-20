@@ -129,7 +129,9 @@
       const scrollers=[...scrollerCandidates].filter(el=>el && (el.scrollHeight>el.clientHeight || el.scrollWidth>el.clientWidth));
       const savedScroll=scrollers.map(el=>({el,left:el.scrollLeft,top:el.scrollTop}));
       try {
-        await rpc('SET_STATUS',{status:{phase:'Preparing',message:`Preserving ${graphics.length} rendered graphic(s)`}});
+        // The worker permits only Capturing/Saving in SET_STATUS. The job is
+        // already capturing; source-graphic preservation is part of that phase.
+        await rpc('SET_STATUS',{status:{phase:'Capturing',message:`Preserving ${graphics.length} rendered graphic(s)`}});
         for(const graphic of graphics) {
           await waitVisible();
           graphic.scrollIntoView({behavior:'auto',block:'center',inline:'nearest'});
@@ -230,7 +232,7 @@
         // by rounding when a page is near the pixel budget.
         canvas.width = Math.floor(settings.width*pdfScale);
         canvas.height = Math.floor(pageHeight*pdfScale);
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d',pdfWriter?{willReadFrequently:true}:undefined);
         if (!ctx) throw new Error('Cannot create canvas context');
         ctx.setTransform(canvas.width/settings.width,0,0,canvas.height/pageHeight,0,0);
         ctx.fillStyle = background;

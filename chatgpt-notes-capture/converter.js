@@ -78,7 +78,7 @@
           if(bitmap.width>2200 || bitmap.height>5064 || bitmap.width<1 || bitmap.height<1) throw new Error(`Unsupported dimensions in ${file.name}`);
           canvas=document.createElement('canvas');
           canvas.width=bitmap.width;canvas.height=bitmap.height;
-          const context=canvas.getContext('2d');
+          const context=canvas.getContext('2d',{willReadFrequently:true});
           if(!context) throw new Error('Cannot create canvas context');
           context.fillStyle='#ffffff';context.fillRect(0,0,canvas.width,canvas.height);
           context.drawImage(bitmap,0,0);

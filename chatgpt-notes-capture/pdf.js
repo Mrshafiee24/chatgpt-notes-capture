@@ -40,7 +40,9 @@ globalThis.notesPdf = (() => {
       if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width > 4400 || height > 10128 || width*height>MAX_PAGE_PIXELS || !Number.isInteger(cssWidth) || !Number.isInteger(cssHeight) || cssWidth < 1 || cssWidth > 2200 || cssHeight < 1 || cssHeight > 5064 || width<cssWidth || height<cssHeight) {
         throw new Error('Invalid PDF page dimensions');
       }
-      const context = canvas.getContext('2d');
+      // PDF encoding repeatedly reads small strips with getImageData. When
+      // the context has not yet been created, request a readback-friendly one.
+      const context = canvas.getContext('2d',{willReadFrequently:true});
       if (!context) throw new Error('Cannot read PDF page pixels');
       // Process bounded 64-row strips instead of materializing a full 12 MP
       // RGBA readback and RGB filter buffer at the same time.

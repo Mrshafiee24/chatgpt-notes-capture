@@ -67,7 +67,11 @@ with sync_playwright() as pw:
             }
           }};
           window.notesConversation={prepare:async()=>({snapshot:[{content:document.querySelector('#source')}],loaded:1}),assertUnchanged(){}};
-          window.notesRender={cloneReply:source=>({clone:source.cloneNode(true),background:'#ffffff'}),waitForAssets:async()=>{},assertNoOverflow(){}};
+          window.notesRender={
+            cloneReply:source=>({clone:source.cloneNode(true),background:'#ffffff'}),
+            descendants:root=>root.querySelectorAll('*'),
+            waitForAssets:async()=>{},assertNoOverflow(){}
+          };
         }""")
         for script in ("segment.js", "pdf.js", "content.js"):
             page.add_script_tag(path=str(ROOT / script))

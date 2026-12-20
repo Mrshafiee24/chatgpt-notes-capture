@@ -71,7 +71,12 @@ def build_page(browser, *, scale=1):
             window.captureScreens++;
             return {dataUrl:await window.captureRealViewport()};
           }
-          if(message.type==='SET_STATUS') {window.states.push(message.status);return {ok:true};}
+          if(message.type==='SET_STATUS') {
+            // Mirror the real service worker's strict status contract.
+            if(!['Capturing','Saving'].includes(message.status?.phase))
+              return {error:'Invalid progress phase'};
+            window.states.push(message.status);return {ok:true};
+          }
           if(message.type==='SAVE_PNG'){
             window.savedPngs.push(message);
             if(window.mockCancel){

@@ -21,6 +21,31 @@ def green_pixels(png):
     return sum(1 for r,g,b in image.get_flattened_data() if 40<r<110 and g>155 and b<120)
 
 
+def pdf_green_pixels(pdf):
+    """Read the actual RGB bitmap embedded by notesPdf (PNG Sub predictor)."""
+    count=0
+    for match in re.finditer(
+        rb'/Subtype /Image /Width (\d+) /Height (\d+) /ColorSpace /DeviceRGB '
+        rb'/BitsPerComponent 8 /Filter /FlateDecode /DecodeParms .*? /Length (\d+) >>\nstream\n',
+        pdf,re.DOTALL
+    ):
+        width,height,size=map(int,match.groups())
+        data=zlib.decompress(pdf[match.end():match.end()+size])
+        stride=1+3*width
+        assert len(data)==height*stride
+        for y in range(height):
+            start=y*stride
+            assert data[start]==1
+            previous=[0,0,0]
+            for x in range(width):
+                offset=start+1+x*3
+                for channel in range(3):
+                    previous[channel]=(previous[channel]+data[offset+channel])%256
+                if 40<previous[0]<110 and previous[1]>155 and previous[2]<120:
+                    count+=1
+    return count
+
+
 if __name__=="__main__":
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel="chrome",headless=True)
@@ -58,7 +83,9 @@ if __name__=="__main__":
             print("Before full-capture fallback: source pixels",green_pixels(original),
                   "clone pixels",green_pixels(copied),flush=True)
             page.close()
-            for theme,tall,scale in (("light",False,1),("dark",False,1),("dark",True,1),("light",False,2)):
+            for theme,tall,scale,output in (("light",False,1,"both"),("dark",False,1,"both"),
+                                            ("dark",True,1,"both"),("light",False,2,"both"),
+                                            ("dark",False,1,"pdf")):
                 page=build_page(browser,scale=scale)
                 page.evaluate("""({theme,tall})=>{
                   const content=document.querySelector("article[data-message-author-role=assistant] .markdown");
@@ -87,15 +114,27 @@ if __name__=="__main__":
                 if tall:
                     page.evaluate("window.scrollTo(0,0)")
                     assert page.evaluate("window.scrollY")==0
-                run=run_capture(page,'both')
+                run=run_capture(page,output)
                 assert run['result']['phase']=='Completed',run['result']
+                assert any('Preserving' in (status.get('message') or '') and status.get('phase')=='Capturing'
+                           for status in run['progress']),run['progress']
+                assert all(status.get('phase') in ('Capturing','Saving') for status in run['progress'])
                 if tall:
                     assert page.evaluate("window.scrollY")==0,"Capture changed the source page's scroll position"
                 pngs=[base64.b64decode(item['base64']) for item in run['pngs']]
                 count=sum(green_pixels(data) for data in pngs)
-                assert count>10000,(theme,count,run['result'])
+                if output=='both':
+                    assert count>10000,(theme,count,run['result'])
+                else:
+                    assert not pngs
                 assert run['pdf'],'Expected PDF in combined output'
                 pdf=base64.b64decode(run['pdf'])
+                if output=='pdf':
+                    count=pdf_green_pixels(pdf)
+                    assert count>10000,(theme,count,run['result'])
+                    print(f"PDF-only source chart pixels preserved: {count}",flush=True)
+                    page.close()
+                    continue
                 objects=list(re.finditer(
                     rb'/Subtype /Image /Width (\d+) /Height (\d+) /ColorSpace /DeviceRGB '
                     rb'/BitsPerComponent 8 /Filter /FlateDecode /DecodeParms .*? /Length (\d+) >>\nstream\n',

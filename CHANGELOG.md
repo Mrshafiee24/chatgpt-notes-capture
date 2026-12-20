@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.7.0-rc.3 — Dynamic charts and code capture
+
+- Preserve rendered SVG, canvas, open shadow trees, completed animations and source chart pixels; composite captured chart bitmaps directly into PNG/PDF pages even when the overlay does not paint them.
+- Align capture progress messages with the worker contract and optimize repeated PDF canvas readback.
+- Preserve recognized editable code surfaces as non-editable rendered code while excluding unrelated input controls.
+- Add browser regressions for missing chart pixels, hidden overlay graphics, PDF-only output, high DPI and editable code.
+- Known limitations: unrecognized widgets, charts larger than the visible viewport, and live advanced code blocks still require acceptance. Native OS-folder permission recovery and a second independent PDF viewer remain stable-release gates.
+
 ## 1.7.0-rc.2 — Folder authorization and SVG capture reliability
 
 Release candidate; stable promotion still requires native Chrome action-popup OS-folder and permission-lifetime acceptance. RC1 was tagged, but its release workflow failed before publication on a timing-sensitive corrupt-PNG test; RC2 includes the explicit asynchronous failure wait and preserves the earlier tag.

@@ -1,4 +1,4 @@
-# ChatGPT Notes Capture v1.7.0-rc.2
+# ChatGPT Notes Capture v1.7.0-rc.3
 
 This release candidate is intended for validation before stable 1.7.0. The stable baseline remains 1.6.3. See the repository's acceptance matrix for remaining live browser and operating-system folder-permission checks.
 

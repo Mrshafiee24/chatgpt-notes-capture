@@ -17,6 +17,9 @@ from e2e_capture_fixture import build_page, run_capture
 COLORS = {
     'svg-css': (210, 30, 130),
     'svg-transform': (65, 200, 185),
+    'animated-opacity': (15, 85, 215),
+    'animated-transform': (215, 85, 115),
+    'waapi-animation': (45, 175, 110),
     'shadow-svg': (25, 170, 55),
     'adopted-style': (202, 225, 35),
     'shadow-canvas': (235, 145, 20),
@@ -38,6 +41,13 @@ def install_graphics(page, dark, tall=False):
             <rect class="moved" x="-80" y="20" width="70" height="30" fill="none"/>
           </svg>
         </div>
+        <div class="animated-plot" style="height:75px">
+          <svg width="360" height="70" viewBox="0 0 360 70" role="img" aria-label="Finished CSS animated chart">
+            <rect class="reveal-opacity" x="6" y="4" width="145" height="60" fill="rgb(15,85,215)"/>
+            <rect class="reveal-transform" x="175" y="4" width="145" height="60" fill="rgb(215,85,115)"/>
+          </svg>
+        </div>
+        <div class="waapi-plot" style="width:300px;height:30px;background:rgb(45,175,110);opacity:0"></div>
         <div class="responsive-host" style="height:140px;width:100%"></div>
         <canvas id="plain-canvas" width="360" height="65" style="display:block;width:360px;height:65px"></canvas>
         <img alt="stationary test image" width="350" height="55"
@@ -56,6 +66,10 @@ def install_graphics(page, dark, tall=False):
         article[data-message-author-role="assistant"] .graphic-svg .moved {
           fill:rgb(65,200,185);transform:translateX(120px);
         }
+        .animated-plot {animation:chartFadeIn 350ms linear both}
+        .animated-plot .reveal-transform {animation:chartScale 350ms linear both;transform-box:fill-box;transform-origin:bottom}
+        @keyframes chartFadeIn {from{opacity:0}to{opacity:1}}
+        @keyframes chartScale {from{transform:scaleY(0)}to{transform:scaleY(1)}}
         .markdown .dynamic-chart { display:block; }
       `;
       document.head.append(sheet);
@@ -87,6 +101,7 @@ def install_graphics(page, dark, tall=False):
       };
       fillCanvas(shadow.querySelector('canvas'),'rgb(235,145,20)');
       fillCanvas(root.querySelector('#plain-canvas'),'rgb(25,105,225)');
+      root.querySelector('.waapi-plot').animate([{opacity:0},{opacity:1}],{duration:300,fill:'forwards'});
       window.chartResizeCount=0;window.chartIntersected=false;
       const resize=new ResizeObserver(()=>{
         window.chartResizeCount++;
@@ -155,6 +170,7 @@ if __name__ == '__main__':
                 page.set_viewport_size({'width':viewport_width,'height':720})
                 setup=install_graphics(page,dark)
                 page.wait_for_function('window.chartResizeCount > 0 && window.chartIntersected')
+                page.wait_for_function("getComputedStyle(document.querySelector('.animated-plot')).opacity==='1'")
                 run=run_capture(page,'both')
                 assert run['result']['phase']=='Completed',run['result']
                 colors=image_colors(run['pngs'])

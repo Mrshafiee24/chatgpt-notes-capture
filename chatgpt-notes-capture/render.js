@@ -13,6 +13,28 @@ globalThis.notesRender = (() => {
   const svgDefinitions='defs,clipPath,mask,marker,pattern,symbol,linearGradient,radialGradient,filter';
   const mathClipSelector='.hide-tail,.stretchy,.halfarrow-left,.halfarrow-right,.brace-left,.brace-center,.brace-right';
   const clipsAxis=value=>value==='hidden'||value==='clip';
+  const animationMetadata=new Set(['offset','computedOffset','easing','composite']);
+  function preserveAnimationFrame(original,copy,computed) {
+    // A DOM clone starts every CSS/WAAPI animation over at t=0. Pausing the
+    // clone then freezes opacity/scale/clip animations at their hidden first
+    // frame, even when the source chart had already finished rendering.
+    // Preserve the source's instantaneous computed paint instead.
+    for(const animation of original.getAnimations?.({subtree:false})||[]) {
+      if(animation.effect?.target!==original || animation.effect?.pseudoElement) continue;
+      for(const frame of animation.effect.getKeyframes?.()||[]) {
+        for(const key of Object.keys(frame)) {
+          if(animationMetadata.has(key)) continue;
+          const property=key.startsWith('--')?key:key.replace(/[A-Z]/g,letter=>'-'+letter.toLowerCase());
+          const value=computed.getPropertyValue(property);
+          if(value) copy.style.setProperty(property,value,'important');
+        }
+      }
+    }
+    // Disable animation restart on every cloned node, including animated
+    // descendants with no active source animation at snapshot time.
+    copy.style.setProperty('animation','none','important');
+    copy.style.setProperty('transition','none','important');
+  }
   // querySelectorAll does not cross Shadow DOM boundaries. Visual charts can
   // live inside open shadow roots even when their light DOM host has no nodes.
   function* descendants(root) {
@@ -160,7 +182,7 @@ globalThis.notesRender = (() => {
         return value ? `${name}:${value} !important;` : '';
       }).join('');
       copy.setAttribute('data-nc-pseudo',String(index));
-      rules.push(`${selector}{${declarations}}`);
+      rules.push(`${selector}{${declarations}animation:none!important;transition:none!important;}`);
       const expected=pseudoExpectations.get(copy)||[];
       expected.push(pseudo);
       pseudoExpectations.set(copy,expected);
@@ -189,6 +211,7 @@ globalThis.notesRender = (() => {
         // styles stop matching in the capture overlay.
         for(const prop of ['overflow-x','overflow-y']) copy.style.setProperty(prop,computed.getPropertyValue(prop),'important');
       }
+      preserveAnimationFrame(original,copy,computed);
       const scope=copy.getRootNode();
       if(!pseudoRules.has(scope)) pseudoRules.set(scope,[]);
       preserveGeneratedContent(original,copy,i,pseudoRules.get(scope));
